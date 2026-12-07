@@ -1,16 +1,50 @@
 # meta-pynq-z1-mainline
 
-Self-contained Yocto Project (**Scarthgap**) BSP and distribution layer (`DISTRO = "pynq-z1-mainline"`, v1.0) for the **Digilent PYNQ-Z1** (`Xilinx Zynq-7000 XC7Z020-1CLG400C`).
+Self-contained Yocto Project Scarthgap BSP and distribution layer (distro **pynq-z1-mainline**, version 1.0, machine **pynq-z1**) for the **Digilent PYNQ-Z1** (AMD Zynq-7000 XC7Z020-1CLG400C).
 
 ## Highlights
 
-- **Open PS7 + 16-bit DDR3-1066 initialization (`U-Boot SPL 2026.01`):** `recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py` synthesizes `ps7_init_gpl.c` directly from AMD UG585 register equations, Micron `MT41K256M16` / `MT41J256M16 RE-125` JEDEC timings, and PYNQ-Z1 PCB trace lengths without Vivado or XSCT.
-- **Mainline Linux 7.3.7 + Device Tree Overlays:** clean source Device Trees (`slota`/`slotb` with `rootdelay=2 panic=5`), `zynq-fpga` PCAP DMA manager, `of-fpga-region`, and `CONFIG_IO_STRICT_DEVMEM=y`.
-- **Self-contained OpenXC7 Verilog synthesis in BitBake:** `pynq-z1-axi-led-fpga` runs `iverilog`/`vvp` simulation and `yosys` → `nextpnr-xilinx` → `prjxray` synthesis from SHA-256-pinned archives, building a 4 KiB `M_AXI_GP0` AXI3 peripheral with 1 ms switch/button debouncing and `IRQ_F2P[0]` (`GIC_SPI 29`).
-- **Linux platform driver (`pynq-axi-led.ko`):** registers `leds` class devices (`pynq-z1:green:ld0..3`), sysfs attributes, and a threaded `IRQF_ONESHOT` interrupt handler waking `poll(POLLPRI)` listeners via `sysfs_notify`.
-- **RSA-2048 Verified Boot & Atomic A/B Updates:** locked-down `pynq-u-boot-spl-release` (`BOOTDELAY=-2`), 4-partition MBR layout (`boot`, `rootfs_a`, `rootfs_b`, `data`), `/usr/sbin/pynq-ab-update`, and automatic panic fallback using `SLCR.REBOOT_STATUS[31:28]`.
+- **Open PS7 and 16-bit DDR3-1066 initialization (U-Boot SPL 2026.01):** `recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py` synthesizes `ps7_init_gpl.c` directly from AMD UG585 register equations, Micron MT41K256M16 / MT41J256M16 RE-125 JEDEC timings, and PYNQ-Z1 PCB trace lengths without Vivado or XSCT.
+- **Mainline Linux 7.3.7 and Device Tree Overlays:** clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection.
+- **Self-contained OpenXC7 Verilog synthesis in BitBake:** `pynq-z1-axi-led-fpga` runs Icarus Verilog simulation and Yosys → nextpnr-xilinx → Project X-Ray synthesis from SHA-256-pinned archives, building a 4 KiB AXI3 peripheral on M_AXI_GP0 with 1 ms contact debouncing and hardware interrupts on IRQ_F2P[0] (GIC SPI 29).
+- **Linux platform driver (`pynq-axi-led.ko`):** registers standard Linux LED devices, sysfs attributes, and a threaded one-shot interrupt handler waking `poll(POLLPRI)` listeners via sysfs notifications.
+- **RSA-2048 Verified Boot and atomic A/B updates:** locked-down release bootloader, four-partition MBR layout (boot, rootfs_a, rootfs_b, data), `/usr/sbin/pynq-ab-update`, and automatic panic fallback via the upper nibble of the SLCR reset-status register.
 
-## Quick Start
+## Recipe and artifact composition
+
+```mermaid
+erDiagram
+    AB_RELEASE_WIC ||--|| BOOT_FAT32 : "p1 128MiB"
+    AB_RELEASE_WIC ||--|| ROOTFS_A_EXT4 : "p2 active"
+    AB_RELEASE_WIC ||--|| ROOTFS_B_EXT4 : "p3 standby"
+    AB_RELEASE_WIC ||--|| DATA_EXT4 : "p4 32MiB"
+
+    BOOT_FAT32 ||--|| UBOOT_SPL_RELEASE : "contains"
+    BOOT_FAT32 ||--|{ SIGNED_FIT_IMAGE : "image_a/b.ub"
+    SIGNED_FIT_IMAGE ||--|| LINUX_7_3_7 : "zImage"
+    SIGNED_FIT_IMAGE ||--|{ LINUX_DTB_OVERLAYS : "dtb + dtbo"
+    ROOTFS_A_EXT4 ||--|| OPENXC7_BITSTREAM : "firmware"
+    ROOTFS_A_EXT4 ||--|| AXI_LED_MODULES : "ko drivers"
+
+    UBOOT_SPL_RELEASE {
+        bin BOOT_BIN "SPL + gen_ps7_init"
+        fit u_boot_img "U-Boot + RSA pubkey"
+    }
+    SIGNED_FIT_IMAGE {
+        conf conf_1 "Slot A signed"
+        conf conf_b "Slot B signed"
+        conf conf_axi "Preloaded PL"
+    }
+    OPENXC7_BITSTREAM {
+        bin pynq_z1_axi_led "4KiB AXI3 + IRQ_F2P0"
+    }
+    AXI_LED_MODULES {
+        ko pynq_axi_led "IRQ_ONESHOT + leds"
+        ko pynq_fpga_ovl "DT overlay loader"
+    }
+```
+
+## Quick start
 
 Initialize a build directory using an **absolute** `TEMPLATECONF` path (with `poky`, `meta-arm`, `meta-xilinx`, and `meta-openembedded` checked out under `sources/`):
 
@@ -24,4 +58,4 @@ bitbake pynq-z1-spl-image pynq-z1-ab-release-image
 
 ## Licensing
 
-Layer metadata, Python/C utilities, and Verilog RTL are licensed under `MIT` or `GPL-2.0-only` / `GPL-2.0-or-later` as declared in individual `SPDX-License-Identifier` headers and recipe `LICENSE` fields.
+Layer metadata, Python/C utilities, and Verilog RTL are licensed under MIT, GPL-2.0-only, or GPL-2.0-or-later as declared in individual SPDX headers and recipe `LICENSE` fields.

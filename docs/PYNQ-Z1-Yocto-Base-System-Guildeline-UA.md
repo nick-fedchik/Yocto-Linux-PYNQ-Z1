@@ -18,6 +18,23 @@ PYNQ. Плата має Zynq-7020 з двома ядрами Cortex-A9.
 3. Скрипт завантажує `image.ub`: FIT з ядром Linux 6.6.10 та device tree.
 4. Ядро монтує Yocto rootfs з `/dev/mmcblk0p2`.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SD as Картка MicroSD (2 розділи MBR)
+    participant ROM as BootROM і готовий BOOT.BIN
+    participant UB as U-Boot і готовий boot.scr
+    participant KRN as Готовий FIT image.ub (Linux 6.6.10)
+    participant RFS as Розділ Yocto ext4 (/dev/mmcblk0p2)
+
+    ROM->>SD: Читання готового BOOT.BIN із розділу FAT32
+    ROM->>UB: Ініціалізація пам'яті та запуск U-Boot
+    UB->>SD: Читання boot.scr та контейнера image.ub
+    UB->>KRN: Передача керування ядру Linux 6.6.10 і DTB
+    KRN->>RFS: Монтування зібраної в Yocto кореневої ФС
+    Note over RFS: BusyBox, glibc, SysV init,<br/>DHCP-клієнт та SSH-сервер Dropbear
+```
+
 Пункти 1–4 описують запланований шлях; його ще треба підтвердити на платі.
 У rootfs є BusyBox, glibc, SysV init, DHCP-клієнт і Dropbear для SSH.
 Окремо в rootfs присутнє зібране Yocto ядро 6.18, але цей boot-ланцюг його
@@ -351,8 +368,8 @@ sha256sum tmp/deploy/images/pynq-z1/pynq-z1-image-pynq-z1.rootfs.wic
 ```
 
 Якщо використовується профіль Ubuntu 26.04 із розділу 3.1, його `PATH` має
-бути заданий у цій оболонці до запуску BitBake. Якщо очищено deploy directory
-або змінилися оригінальні boot-файли, скопіюйте їх повторно. BitBake
+бути заданий у цій оболонці до запуску BitBake. Якщо очищено каталог розгортання
+(`tmp/deploy`) або змінилися оригінальні boot-файли, скопіюйте їх повторно. BitBake
 відстежує вміст **скопійованих**, а не вихідних файлів.
 
 ## 6. Що містить WIC
@@ -370,6 +387,15 @@ sha256sum tmp/deploy/images/pynq-z1/pynq-z1-image-pynq-z1.rootfs.wic
 коефіцієнт 1,3 до розмірів розділів. Файл на хості може бути розрідженим і
 фізично займати менше місця, але на SD розділи матимуть повний розмір.
 
+```mermaid
+pie showData
+    title Розподіл обсягу образу WIC (~270 МіБ на носії)
+    "Файли старту у FAT32 (МіБ)" : 8
+    "Вільний запас у FAT32 (МіБ)" : 158
+    "Коренева ФС ext4 із метаданими (МіБ)" : 22
+    "Вільний запас у ext4 (МіБ)" : 82
+```
+
 У цій збірці перевірено таблицю розділів, FAT32, побітову відповідність
 трьох boot-файлів та цілісність ext4. Це не замінює перевірку завантаження.
 Контрольна сума конкретного образу від 5 грудня 2026 року:
@@ -386,7 +412,7 @@ sha256sum tmp/deploy/images/pynq-z1/pynq-z1-image-pynq-z1.rootfs.wic
 копію та використовуйте окрему картку достатнього розміру. Не вказуйте
 системний диск або окремий розділ замість усієї SD-картки.
 
-1. Вставте картку й визначте її пристрій за розміром, моделлю та знімністю:
+1. Вставте картку й визначте її пристрій за розміром, моделлю та ознакою знімного носія:
 
    ```bash
    lsblk -o NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,MOUNTPOINTS

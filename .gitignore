@@ -1,11 +1,11 @@
 # Build directories, upstream checkouts, and caches
-build*/
-sources/
-downloads/
-sstate-cache/
-tmp*/
-.tools/
-tools/
+/build*/
+/sources/
+/downloads/
+/sstate-cache/
+/tmp*/
+/.tools/
+/tools/
 
 # FPGA build outputs
 _build/
@@ -32,7 +32,7 @@ _build/
 zImage
 
 # Keys, credentials, and temporary files
-keys/
+/keys/
 *.key
 *.pem
 *known_hosts*

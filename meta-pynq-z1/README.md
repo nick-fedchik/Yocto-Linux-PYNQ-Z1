@@ -1,21 +1,23 @@
-# PYNQ-Z1 Yocto layer
+# PYNQ-Z1 stage-1 Yocto layer
 
-This layer starts a Yocto-based root filesystem for the Zynq-7000 PYNQ-Z1
+This historical stage-1 layer builds a minimal Yocto root filesystem for the Zynq-7000 PYNQ-Z1
 without requiring Vivado or an XSA. It targets the Yocto Project Scarthgap
-release and uses the `zynq-generic` machine metadata from `meta-xilinx-core`.
+release and uses the zynq-generic machine metadata from `meta-xilinx-core`.
+(For the full standalone distribution with custom U-Boot SPL, mainline Linux 7.3.7,
+OpenXC7 FPGA synthesis, Verified Boot, and A/B updates, see
+[`../meta-pynq-z1-mainline/`](../meta-pynq-z1-mainline/).)
 
-By default, the first milestone builds an ext4 root filesystem, not a complete
-SD-card image. An optional WIC layout combines that rootfs with the known-good
-PYNQ-Z1 `BOOT.BIN`, `boot.scr` and FIT `image.ub`. The boot script loads the
-FIT, which contains the board device tree and uses `/dev/mmcblk0p2` as its
-root filesystem. Do not use Yocto-generated kernel or boot files until the
-PYNQ-specific kernel and device tree have been added and tested.
+By default, this initial milestone builds an ext4 root filesystem, not a complete
+SD-card image. An optional WIC layout combines that rootfs with the stock
+PYNQ-Z1 `BOOT.BIN`, `boot.scr`, and FIT `image.ub`. The boot script loads the
+FIT, which contains the board device tree and mounts `/dev/mmcblk0p2` as its
+root filesystem.
 
-Required layers:
+Required layers (Scarthgap branch):
 
-- Poky `scarthgap`
-- `meta-arm` `scarthgap`
-- `meta-xilinx` `scarthgap` (`meta-xilinx-core`)
+- Poky
+- `meta-arm`
+- `meta-xilinx` (`meta-xilinx-core`)
 - This layer
 
 The XSA-based `meta-xilinx-tools` and SDT machine-generation flow are not
@@ -26,7 +28,7 @@ integrate the OpenXC7 bitstream flow.
 ## Initial build setup
 
 The full host, user-namespace and build instructions are in
-`../PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md`. From this directory's parent,
+[`../docs/PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md`](../docs/PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md). From this directory's parent,
 fetch the tested revisions into new directories:
 
 ```bash
@@ -52,7 +54,7 @@ bitbake pynq-z1-image
 
 The WIC image uses three PYNQ-Z1 boot files from the publicly available
 [PYNQ-Z1 v3.1.1 image](https://www.pynq.io/boards.html). Follow section 5 of
-`../PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md` (or its Ukrainian counterpart)
+[`../docs/PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md`](../docs/PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md) (or its Ukrainian counterpart)
 to download the archive, extract and check the files without mounting the
 image. The files are prebuilt binaries, not a reproducible OpenXC7 boot flow.
 Stage only those three files so they do not overwrite Yocto-generated files:

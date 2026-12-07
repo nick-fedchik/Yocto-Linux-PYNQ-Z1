@@ -1,38 +1,84 @@
 # Yocto-Linux-PYNQ-Z1
 
-Reproducible custom **Yocto Project (`scarthgap`)** Linux distribution (`DISTRO = "pynq-z1-mainline"`, `v1.0`) for the **Digilent PYNQ-Z1** (`Xilinx Zynq-7000 XC7Z020-1CLG400C`, dual-core Cortex-A9 + Artix-7 FPGA) built from public sources **without AMD Vivado, Vitis, PetaLinux, or prebuilt PYNQ boot binaries**.
+Reproducible custom **Yocto Project Scarthgap** Linux distribution (distro **pynq-z1-mainline**, version 1.0) for the **Digilent PYNQ-Z1** (AMD Zynq-7000 XC7Z020-1CLG400C, dual-core ARM Cortex-A9 + Artix-7 FPGA) built from pinned public sources **without AMD Vivado, Vitis, PetaLinux, or prebuilt PYNQ boot binaries**.
 
 ## Key capabilities
 
-- **Custom first- and second-stage bootloaders (`U-Boot SPL / U-Boot 2026.01`):**
-  - `gen_ps7_init_pynq_z1.py` synthesizes all 18 Zynq-7000 `ps7_init_gpl.c` tables (`684` operations across Silicon `1.0`, `2.0`, and `3.0`) directly from **AMD UG585** equations, **Micron `MT41K256M16` / `MT41J256M16 RE-125`** 16-bit DDR3-1066 (`525 MHz`) JEDEC timings, PYNQ-Z1 MIO muxing, `FCLK0..3` (`100 / 142.86 / 200 / 166.67 MHz`), and PCB + `CLG400` flight-time calibration seeds.
-  - Cold-booted from MicroSD on physical `pynq2` silicon (`BootROM → SPL → u-boot.img → FIT → Linux 7.3.7`) and stress-tested with `memtester 128M 1` (`16/16` patterns passed).
-- **Mainline Linux `7.3.7` + custom source Device Trees & Overlays:**
-  - Clean `zynq-pynq-z1-ps-{draft,slota,slotb}.dts` (`rootdelay=2 panic=5` on A/B slots), explicit `ethernet-phy@0` (`macb` probe cut from `39.54 s` to `1.51 s`), per-board MAC provisioning via `/boot/uEnv.txt`, `Chrony 4.5` NTP sync, `zynq-fpga` PCAP DMA manager, `of-fpga-region`, and `CONFIG_IO_STRICT_DEVMEM=y`.
-- **Self-contained OpenXC7 Verilog RTL synthesis inside BitBake (`pynq-z1-axi-led-fpga`):**
-  - Runs `iverilog`/`vvp` simulation and `yosys` → `nextpnr-xilinx` → `fasm2frames` → `xc7frames2bit` (`Fmax = 123.55 MHz` vs `100 MHz`) from SHA-256-pinned archives in `DL_DIR`, producing deterministic `/lib/firmware/pynq-z1-axi-led.bin`.
-  - Instantiates `PS7` (`325/325` inputs explicitly driven, preventing unisolated `nFIQ` halts in `__fiq_svc`), implements a 4 KiB `M_AXI_GP0` AXI3 slave (`0x40000000..0x40000FFF`, `FIXED`/`INCR`/`WRAP`, `WSTRB`, `DECERR`), 1 ms contact debouncers on `SW[1:0]` and `BTN[3:0]`, and `W1C` interrupt generation on `IRQF2P[0]` (`GIC ID 61` / `GIC_SPI 29`).
-- **Linux platform driver without `/dev/mem` (`pynq-axi-led.ko` + `pynq-fpga-ovl.ko`):**
-  - Claims `40000000-40000fff` in `/proc/iomem`, enables `FCLK0` via CCF, registers `pynq-z1:green:ld0..3` in Linux `leds` (`heartbeat`), and handles `IRQ_F2P[0]` via `IRQF_ONESHOT` threaded IRQ + `sysfs_notify` (`poll(POLLPRI)`), verified by `pynq-axi-sysfs-check`.
-- **RSA-2048 Verified Boot, OS hardening, and atomic A/B updates (`pynq-z1-ab-release-image`):**
-  - Locked-down `pynq-u-boot-spl-release` (`CONFIG_BOOTDELAY=-2`, no `Ctrl-C`, no `boot.scr`, no `CMD_BOOTZ`, embedded RSA-2048 public key with `required = "conf"`).
-  - Four primary MBR partitions (`boot`, `rootfs_a`, `rootfs_b`, `data`), C state-machine tool `/usr/sbin/pynq-ab-update` (`status`, `install`, `commit`, `rollback`), and two-cycle automatic panic fallback proven on `pynq2` silicon via upper nibble `0xa0000000` of `SLCR.REBOOT_STATUS` (`0xF8000258`).
-  - Bit-for-bit identical `.wic` images verified across an isolated 5,297-task cold offline build (`SSTATE_DIR` empty, `BB_NO_NETWORK = "1"`).
+- **Custom first- and second-stage bootloaders (U-Boot SPL and U-Boot 2026.01):**
+  - `gen_ps7_init_pynq_z1.py` synthesizes all 18 Zynq-7000 PS7 initialization tables (684 register operations across Silicon 1.0, 2.0, and 3.0) directly from AMD UG585 equations, Micron MT41K256M16 / MT41J256M16 RE-125 16-bit DDR3-1066 (525 MHz) JEDEC timings, PYNQ-Z1 MIO pin muxing, FCLK0..3 clocks (100 / 142.86 / 200 / 166.67 MHz), and PCB + CLG400 package flight-time calibration seeds.
+  - Cold-booted from MicroSD on physical PYNQ-Z1 hardware and stress-tested with `memtester 128M 1` (all 16 memory patterns passed).
+- **Mainline Linux 7.3.7 with source Device Trees and Overlays:**
+  - Clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), explicit Ethernet PHY node at MDIO address 0 (cutting MACB Ethernet registration from 39.54 s to 1.51 s), per-board MAC provisioning via `/boot/uEnv.txt`, Chrony 4.5 NTP synchronization, Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection (`CONFIG_IO_STRICT_DEVMEM=y`).
+- **Self-contained OpenXC7 Verilog synthesis inside BitBake:**
+  - Runs Icarus Verilog simulation and Yosys → nextpnr-xilinx → Project X-Ray synthesis (achieving 123.55 MHz against the 100 MHz constraint) from SHA-256-pinned archives in `DL_DIR`, producing a deterministic `/lib/firmware/pynq-z1-axi-led.bin` bitstream.
+  - Instantiates the hard PS7 macro with all 325 inputs explicitly bound (preventing unisolated FIQ halts), implements a 4 KiB AXI3 slave on M_AXI_GP0 (`0x40000000..0x40000FFF`) with full burst and byte-strobe support, 1 ms contact debouncers on slide switches and pushbuttons, and Write-1-to-Clear interrupt generation on IRQ_F2P[0] (GIC SPI 29 / ID 61).
+- **Linux platform driver without raw memory access:**
+  - `pynq-axi-led.ko` and `pynq-fpga-ovl.ko` claim the MMIO region in `/proc/iomem`, enable FCLK0 via the Common Clock Framework, expose standard Linux LED class devices (`heartbeat` trigger), and handle hardware interrupts via a threaded `IRQF_ONESHOT` handler waking `poll(POLLPRI)` listeners through sysfs notifications.
+- **RSA-2048 Verified Boot, OS hardening, and atomic A/B updates:**
+  - Locked-down release bootloader (negative boot delay, Ctrl+C disabled, external boot scripts and raw kernel boot disabled) verifying RSA-2048 FIT configuration signatures against the public key embedded in `u-boot.img`.
+  - Four primary MBR partitions (boot, rootfs_a, rootfs_b, data), `/usr/sbin/pynq-ab-update` state-machine utility, and two-cycle automatic panic fallback proven on hardware via the upper nibble of the SLCR reset-status register (`0xF8000258`).
+  - Bit-for-bit identical `.wic` images verified across an isolated 5,297-task cold offline rebuild without shared sstate cache.
 
-> **Safety & reversibility policy:** No step in this repository writes QSPI flash or programs Zynq eFUSEs. All boot and update flows run from MicroSD or RAM.
+> **Safety and reversibility policy:** No step in this repository writes QSPI flash or programs Zynq eFUSE bits. All boot and update flows run from MicroSD or RAM.
+
+## Architecture and boot/update flows
+
+### Cold boot, Verified Boot, and dynamic PL configuration
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SD as MicroSD (FAT32 + ext4)
+    participant ROM as BootROM (Mask ROM)
+    participant SPL as U-Boot SPL (192 KiB OCM)
+    participant UB as U-Boot 2026.01 (512 MiB DDR3)
+    participant KRN as Linux 7.3.7 + Driver
+    participant PL as Artix-7 PL Fabric
+
+    ROM->>SD: Read BOOT.BIN header from FAT32
+    SD-->>ROM: Load SPL (92 KiB) into on-chip SRAM
+    ROM->>SPL: Jump to SPL before external DRAM exists
+    Note over SPL: gen_ps7_init_pynq_z1.py tables<br/>PLLs, MIO, 16-bit DDR3-1066 (525 MHz)
+    SPL->>SD: Read u-boot.img into initialized DDR3
+    SPL->>UB: Hand off execution in DRAM
+    UB->>SD: Import uEnv.txt and load image_a.ub / image_b.ub
+    Note over UB: Verify RSA-2048 signature (required = "conf")<br/>Check SLCR.REBOOT_STATUS[31:28] trial flag
+    UB->>KRN: Boot verified zImage + slot DTB
+    KRN->>SD: Mount active ext4 slot (rootfs_a or rootfs_b)
+    KRN->>PL: Stream pynq-z1-axi-led.bin via PCAP DMA (~266 ms)
+    PL-->>KRN: AXI3 registers at 0x40000000 + IRQ_F2P[0] (SPI 29)
+```
+
+### Atomic A/B slot update and hardware panic fallback
+
+```mermaid
+stateDiagram-v2
+    [*] --> SlotA
+    state "Active Slot A (active_slot=a, try_slot=none)" as SlotA
+    state "Trial Staged (try_slot=b, SLCR[31:28]=0x0)" as StagedB
+    state "Trial Boot B (try_slot=b, SLCR[31:28]=0xa)" as TrialB
+    state "Active Slot B (active_slot=b, try_slot=none)" as SlotB
+    state "Automatic Fallback to Slot A" as FallbackA
+
+    SlotA --> StagedB : pynq-ab-update install + reboot
+    StagedB --> TrialB : U-Boot sets 0xa0000000 in SLCR and boots conf-b
+    TrialB --> SlotB : Healthy OS start + pynq-ab-update commit
+    TrialB --> FallbackA : Mount failure or panic=5 warm reset preserves 0xa
+    FallbackA --> SlotA : U-Boot clears 0xa, boots Slot A + rollback cleans uEnv.txt
+```
 
 ## Repository layout
 
-- `meta-pynq-z1-mainline/` — standalone Yocto Scarthgap BSP & distro layer (`DISTRO = "pynq-z1-mainline"`, `MACHINE = "pynq-z1"`, `TEMPLATECONF`, U-Boot SPL + PS7 generator, Linux 7.3.7, OpenXC7 FPGA synthesis, kernel modules, RSA-2048 FIT signing, `pynq-ab-update`, and lab/release WIC recipes)
-- `fpga/` — standalone OpenXC7 / Apio Verilog projects (`fpga/pynq-z1-led/` pure-PL 125 MHz blinky and `fpga/pynq-z1-axi-led/` `PS7` + `M_AXI_GP0` + `IRQ_F2P` peripheral with `iverilog` testbench)
-- `articles/` — publication-ready engineering articles ([Ukrainian](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) and [English](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md))
-- `docs/` — complete reference guides (including self-contained single-script Appendix A), engineering roadmap, and baseline bring-up notes (UA/EN)
-- `meta-pynq-z1/` — minimal historical stage-1 layer used during initial baseline bring-up
-- `experiments/pynq-z1-dts/` — small reference scripts and source DTS from early DTB/MDIO/MAC bring-up
+- [`meta-pynq-z1-mainline/`](meta-pynq-z1-mainline/) — standalone Yocto Scarthgap BSP and distro layer (`TEMPLATECONF`, U-Boot SPL + PS7 generator, Linux 7.3.7, OpenXC7 FPGA synthesis, kernel modules, RSA-2048 FIT signing, `pynq-ab-update`, and WIC layouts)
+- [`fpga/`](fpga/) — standalone OpenXC7 / Apio Verilog projects (`fpga/pynq-z1-led/` pure-PL 125 MHz blinky and `fpga/pynq-z1-axi-led/` PS7 + AXI3 + IRQ peripheral with Icarus Verilog testbench)
+- [`articles/`](articles/) — publication-ready engineering articles ([Ukrainian](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) and [English](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md))
+- [`docs/`](docs/) — complete reference guides (including self-contained single-script Appendix A), engineering roadmap, and baseline bring-up notes (UA/EN)
+- [`meta-pynq-z1/`](meta-pynq-z1/) — minimal historical stage-1 layer used during initial rootfs bring-up
+- [`experiments/pynq-z1-dts/`](experiments/pynq-z1-dts/) — reference scripts and source DTS from early DTB/MDIO/MAC bring-up
 
 ## Quick start
 
-1. Clone the pinned Yocto **Scarthgap** layers and this repository:
+1. Clone the pinned Yocto Scarthgap layers and this repository:
 
    ```bash
    mkdir -p "$HOME/yocto/sources" && cd "$HOME/yocto" &&
@@ -48,7 +94,7 @@ Reproducible custom **Yocto Project (`scarthgap`)** Linux distribution (`DISTRO 
    ln -s "$HOME/yocto/repo/meta-pynq-z1-mainline" "$HOME/yocto/meta-pynq-z1-mainline"
    ```
 
-2. Generate your operator SSH key and optional persistent FIT signing keypair, initialize the build directory with an **absolute** `TEMPLATECONF` path, and build:
+2. Generate an operator SSH keypair, initialize the build directory with an **absolute** `TEMPLATECONF` path, and build:
 
    ```bash
    mkdir -p -m 0700 "$HOME/yocto/keys" &&
@@ -65,8 +111,8 @@ Reproducible custom **Yocto Project (`scarthgap`)** Linux distribution (`DISTRO 
    bitbake pynq-z1-spl-image pynq-z1-ab-release-image
    ```
 
-See [`articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md`](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) (or [`-EN.md`](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md)) for the full architectural walkthrough, hardware verification logs, and MicroSD flashing/A-B update procedures.
+See [`articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md`](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) (or [`-EN.md`](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md)) for the full architectural walkthrough, hardware verification logs, and MicroSD flashing and A/B update procedures.
 
 ## License
 
-Repository default license is **Apache-2.0** (see [`LICENSE`](LICENSE)); individual BitBake recipes, Verilog RTL, Linux kernel modules/DTS, and U-Boot SPL files carry explicit `SPDX-License-Identifier` headers (`MIT`, `GPL-2.0-only`, and `GPL-2.0-or-later` — full texts in [`LICENSES/`](LICENSES/)).
+Repository default license is **Apache-2.0** (see [`LICENSE`](LICENSE)); individual BitBake recipes, Verilog RTL, Linux kernel modules/DTS, and U-Boot SPL files carry explicit SPDX license headers (MIT, GPL-2.0-only, and GPL-2.0-or-later — full texts in [`LICENSES/`](LICENSES/)).

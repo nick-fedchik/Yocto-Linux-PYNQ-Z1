@@ -18,6 +18,23 @@ The intended boot sequence is:
 3. The script loads `image.ub`, a FIT containing Linux 6.6.10 and a device tree.
 4. The kernel mounts the Yocto rootfs from `/dev/mmcblk0p2`.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SD as MicroSD Card (2 MBR Partitions)
+    participant ROM as BootROM and Stock BOOT.BIN
+    participant UB as U-Boot and Stock boot.scr
+    participant KRN as Stock FIT image.ub (Linux 6.6.10)
+    participant RFS as Yocto ext4 Rootfs (/dev/mmcblk0p2)
+
+    ROM->>SD: Read prebuilt BOOT.BIN from FAT32 partition
+    ROM->>UB: Initialize DRAM and start U-Boot
+    UB->>SD: Read boot.scr and FIT container image.ub
+    UB->>KRN: Boot Linux 6.6.10 kernel and board DTB
+    KRN->>RFS: Mount Yocto-built ext4 root filesystem
+    Note over RFS: BusyBox, glibc, SysV init,<br/>DHCP client, and Dropbear SSH
+```
+
 Steps 1–4 are the intended path and still need board verification. The rootfs
 contains BusyBox, glibc, SysV init, a DHCP client, and Dropbear for SSH.
 The rootfs also contains a Yocto-built Linux 6.18 kernel, but this boot chain
@@ -368,6 +385,15 @@ The boot files occupy about 8 MiB; ext4 uses about 22 MiB including metadata.
 The rest is spare space. WIC applies its default 1.3 overhead factor to
 partition sizes. The host file may be sparse and occupy less physical disk
 space, but the SD partitions have their full size.
+
+```mermaid
+pie showData
+    title Stage-1 WIC Storage Allocation (~270 MiB on SD)
+    "FAT32 boot files (MiB)" : 8
+    "FAT32 spare capacity (MiB)" : 158
+    "ext4 rootfs and metadata (MiB)" : 22
+    "ext4 spare capacity (MiB)" : 82
+```
 
 For this build, the partition table, FAT32 format, byte identity of the three
 boot files, and ext4 integrity were checked. This does not replace a boot test.
