@@ -1,0 +1,11 @@
+MACHINE ?= "pynq-z1"
+DISTRO ?= "pynq-z1-mainline"
+
+CONF_VERSION = "2"
+
+# For bit-for-bit reproducible Verified Boot builds across clean directories,
+# supply a fixed RSA-2048 key directory (pynq-fit.key + pynq-fit.crt):
+# PYNQ_FIT_KEY_DIR = "/abs/path/to/fit-keys"
+
+# Before flashing release images to an SD card, provide the operator SSH public key:
+# PYNQ_RELEASE_SSH_PUBKEY_FILE = "/abs/path/to/operator_ed25519.pub"

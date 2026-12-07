@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+&fpga_full {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	external-fpga-config;
+
+	axi-led-ctrl@40000000 {
+		compatible = "openxc7,pynq-z1-axi-led-1.0";
+		reg = <0x40000000 0x1000>;
+		clocks = <&clkc 15>;
+		clock-names = "s_axi_aclk";
+		interrupt-parent = <&intc>;
+		interrupts = <0 29 4>;
+	};
+};

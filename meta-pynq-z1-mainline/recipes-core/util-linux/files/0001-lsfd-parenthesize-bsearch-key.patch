@@ -1,0 +1,20 @@
+From: PYNQ-Z1 Yocto layer
+Subject: [PATCH] lsfd: parenthesize compound literal in bsearch call
+
+The trailing comma in the compound literal is interpreted as a macro
+argument separator when the host libc defines bsearch as a macro. Group the
+literal so that the call also compiles with glibc 2.43.
+
+Upstream-Status: Pending
+
+--- a/misc-utils/lsfd.c
++++ b/misc-utils/lsfd.c
+@@ -1569,7 +1569,7 @@ static void mark_poll_fds_as_multiplexed(pid_t pid, struct proc *proc,
+ 		struct file *file = list_entry(f, struct file, files);
+ 		if (is_opened_file(file) && !file->multiplexed) {
+ 			int fd = file->association;
+-			if (bsearch(&(struct pollfd){.fd = fd,}, local.iov_base,
++			if (bsearch(&((struct pollfd){.fd = fd,}), local.iov_base,
+ 				    nfds, sizeof(struct pollfd), pollfdcmp))
+ 				file->multiplexed = 1;
+ 		}

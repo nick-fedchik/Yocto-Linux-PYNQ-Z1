@@ -1,0 +1,25 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          pynq-sysctl
+# Required-Start:    mountvirtfs
+# Required-Stop:
+# Default-Start:     S
+# Default-Stop:
+# Short-Description: Apply PYNQ-Z1 kernel and network hardening sysctls
+### END INIT INFO
+
+CONF="/etc/sysctl.d/90-pynq-hardening.conf"
+
+case "$1" in
+    start|restart|reload)
+        test -r "$CONF" || exit 1
+        /sbin/sysctl -q -p "$CONF"
+        ;;
+    stop)
+        exit 0
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|reload}" >&2
+        exit 1
+        ;;
+esac

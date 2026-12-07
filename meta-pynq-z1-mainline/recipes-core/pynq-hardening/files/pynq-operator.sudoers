@@ -1,0 +1,3 @@
+Defaults env_reset
+Defaults secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+pynq ALL=(root) NOPASSWD: /usr/sbin/pynq-ab-update, /sbin/modprobe pynq-fpga-ovl, /sbin/rmmod pynq-fpga-ovl, /sbin/rmmod pynq-axi-led, /sbin/reboot

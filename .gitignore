@@ -1,0 +1,42 @@
+# Build directories, upstream checkouts, and caches
+build*/
+sources/
+downloads/
+sstate-cache/
+tmp*/
+.tools/
+tools/
+
+# FPGA build outputs
+_build/
+*.bit
+*.bin
+*.frames
+*.fasm
+*.pnr
+*.json
+
+# Disk images, kernels, and binaries
+*.wic
+*.wic.*
+*.img
+*.ext4
+*.tar.gz
+*.ub
+*.dtb
+*.dtbo
+*.scr
+*.elf
+*.o
+*.ko
+zImage
+
+# Keys, credentials, and temporary files
+keys/
+*.key
+*.pem
+*known_hosts*
+__pycache__/
+*.pyc
+*.swp
+*~

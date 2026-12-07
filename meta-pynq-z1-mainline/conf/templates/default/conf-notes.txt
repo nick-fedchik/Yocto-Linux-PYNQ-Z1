@@ -1,0 +1,4 @@
+Common targets for Digilent PYNQ-Z1 (DISTRO = "pynq-z1-mainline"):
+    pynq-z1-ab-release-image  (Verified Boot RSA-2048 + dual-slot A/B + OpenXC7 PL)
+    pynq-z1-release-image     (Verified Boot RSA-2048 single-slot hardened image)
+    pynq-z1-spl-image         (Lab image with custom SPL, boot.scr, and debug tools)

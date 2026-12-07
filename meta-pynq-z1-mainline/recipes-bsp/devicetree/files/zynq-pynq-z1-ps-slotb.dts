@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "zynq-pynq-z1-ps-draft.dts"
+
+/ {
+	chosen {
+		bootargs = "root=/dev/mmcblk0p3 rw rootfstype=ext4 rootdelay=2 devtmpfs.mount=1 clk_ignore_unused panic=5";
+		stdout-path = "serial0:115200n8";
+	};
+};

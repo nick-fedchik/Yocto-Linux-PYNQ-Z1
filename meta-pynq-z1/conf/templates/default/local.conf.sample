@@ -1,0 +1,8 @@
+MACHINE = "pynq-z1"
+DISTRO = "pynq-z1"
+
+CONF_VERSION = "2"
+
+# Optional: add "wic" to IMAGE_FSTYPES after staging the known-good
+# BOOT.BIN, boot.scr and image.ub in tmp/deploy/images/pynq-z1/pynq-original/.
+# IMAGE_FSTYPES:append = " wic"

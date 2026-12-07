@@ -1,0 +1,10 @@
+--- a/Documentation/devicetree/bindings/soc/xilinx/xilinx.yaml
++++ b/Documentation/devicetree/bindings/soc/xilinx/xilinx.yaml
+@@ -19,6 +19,7 @@
+       - items:
+           - enum:
+               - adapteva,parallella
++              - digilent,pynq-z1
+               - digilent,zynq-zybo
+               - digilent,zynq-zybo-z7
+               - ebang,ebaz4205

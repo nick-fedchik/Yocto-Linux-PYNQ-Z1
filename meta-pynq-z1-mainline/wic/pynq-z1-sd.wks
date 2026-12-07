@@ -1,0 +1,5 @@
+# Single-slot SD card layout for PYNQ-Z1 with deterministic filesystem UUIDs and FAT timestamps
+part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --mkfs-extraopts="-S 512 -F 32 --invariant" --label boot --active --align 4 --size 128
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfs --fsuuid 6f5c9c10-7b21-4e3a-9d01-50594e510002 --align 4
+
+bootloader --ptable msdos

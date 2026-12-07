@@ -1,0 +1,49 @@
+/dts-v1/;
+
+/ {
+    description = "Experimental PYNQ-Z1 mainline kernel";
+    #address-cells = <1>;
+
+    images {
+        kernel-0 {
+            description = "Linux zImage";
+            data = /incbin/("zImage");
+            type = "kernel";
+            arch = "arm";
+            os = "linux";
+            compression = "none";
+            load = <0x00080000>;
+            entry = <0x00080000>;
+            hash-0 { algo = "sha256"; };
+        };
+        fdt-0 {
+            description = "Experimental PYNQ-Z1 source device tree";
+            data = /incbin/("system.dtb");
+            type = "flat_dt";
+            arch = "arm";
+            compression = "none";
+            hash-0 { algo = "sha256"; };
+        };
+        fdt-axi-0 {
+            description = "OpenXC7 M_AXI_GP0 peripheral DT overlay";
+            data = /incbin/("pl-axi-ext.dtbo");
+            type = "flat_dt";
+            arch = "arm";
+            compression = "none";
+            hash-0 { algo = "sha256"; };
+        };
+    };
+    configurations {
+        default = "conf-1";
+        conf-1 {
+            description = "PS-only boot configuration";
+            kernel = "kernel-0";
+            fdt = "fdt-0";
+        };
+        conf-axi {
+            description = "PS + OpenXC7 M_AXI_GP0 boot configuration";
+            kernel = "kernel-0";
+            fdt = "fdt-0", "fdt-axi-0";
+        };
+    };
+};

@@ -1,0 +1,19 @@
+From: PYNQ-Z1 Yocto layer
+Subject: [PATCH] cdo-load: convert raw word buffer to byte pointer
+
+The buffer loader uses a char pointer to read the decoded raw data. Convert
+the uint32_t pointer explicitly so that the assignment compiles with GCC 15.
+
+Upstream-Status: Pending
+
+--- a/utils/src/cdo-load.c
++++ b/utils/src/cdo-load.c
+@@ -137,7 +137,7 @@ CdoSequence * cdoseq_load_cdo_from_buffer(char * data, size_t size) {
+     if (data == NULL) goto done;
+     raw = cdoraw_decode(data, size);
+     if (raw != NULL) {
+-        data = raw->data;
++        data = (char *)raw->data;
+         size = raw->size;
+     }
+     if (is_cdo_data(data, size)) {

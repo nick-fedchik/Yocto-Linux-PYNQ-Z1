@@ -1,0 +1,41 @@
+#!/bin/sh
+
+### BEGIN INIT INFO
+# Provides:          pynq-ntpd
+# Required-Start:    $network
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Start the PYNQ-Z1 NTP client
+### END INIT INFO
+
+DAEMON=${DAEMON:-/usr/sbin/ntpd}
+PIDFILE=${PIDFILE:-/run/pynq-ntpd.pid}
+DEFAULTS=${DEFAULTS:-/etc/default/pynq-ntpd}
+
+case "$1" in
+    start)
+        test -x "$DAEMON" || exit 1
+        test -r "$DEFAULTS" || exit 1
+        # shellcheck source=/dev/null
+        . "$DEFAULTS"
+        test -n "$NTPD_SERVERS" || exit 1
+        set -f
+        set -- -n
+        for server in $NTPD_SERVERS; do
+            set -- "$@" -p "$server"
+        done
+        start-stop-daemon -S -q -o -b -m -p "$PIDFILE" -x "$DAEMON" -- "$@"
+        ;;
+    stop)
+        start-stop-daemon -K -q -o -p "$PIDFILE" -x "$DAEMON" || exit $?
+        rm -f "$PIDFILE"
+        ;;
+    restart)
+        "$0" stop && "$0" start
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}" >&2
+        exit 1
+        ;;
+esac
