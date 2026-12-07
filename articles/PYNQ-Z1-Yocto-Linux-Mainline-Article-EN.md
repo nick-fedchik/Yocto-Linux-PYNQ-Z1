@@ -118,11 +118,26 @@ Measured comparison against the vendor stock image on the same PYNQ-Z1 board:
    7.3.y series is classified as stable (planned as a candidate longterm branch
    per the [stable maintainer's note](https://lore.kernel.org/all/2026110241-yarn-tweak-084d@gregkh/),
    but not officially LTS until designated on kernel.org).
-3. **PL scope.** We implement a complete open Verilog → OpenXC7 → PCAP → kernel
-   driver and hardware interrupt flow covering AXI3 registers, six RGB PWM
-   channels, PWM audio, 2.50 MHz PDM microphone capture, and 52 EMIO GPIO plus
-   UART1/I2C0/I2C1/SPI0 header routing; TMDS HDMI video and the Python PYNQ Base
-   Overlay libraries remain out of scope.
+3. **Compatibility boundaries vs stock PYNQ v3.1.1.** We implement a complete
+   open Verilog → OpenXC7 → PCAP → kernel driver and hardware interrupt flow
+   covering AXI3 registers, six RGB PWM channels, tone PWM output, 2.50 MHz PDM
+   microphone capture, and 52 EMIO GPIO plus UART1/I2C0/I2C1/SPI0 header
+   routing. Five differences relative to the vendor stock image remain:
+   - **HDMI RX and HDMI TX video (TMDS):** only the DDC control bus (`/dev/i2c-1`)
+     is active, without high-speed TMDS SERDES, AXI VDMA, or a DRM framebuffer;
+   - **QSPI flash (16 MiB):** intentionally disabled in the Device Tree to
+     prevent accidental overwrites of board flash;
+   - **ALSA PCM streaming audio:** tone PWM and windowed PDM bit-density sysfs
+     attributes are provided instead of a CIC decimator and ALSA DMA audio driver
+     for `.wav` playback/capture;
+   - **Arduino A0..A5 analog inputs:** on-chip XADC monitors die temperature and
+     supply rails, whereas header pins A0..A5 are routed as 3.3 V digital EMIO
+     GPIOs rather than differential VAUX analog inputs;
+   - **PYNQ software stack and MicroBlaze IOPs:** instead of Ubuntu, `apt`,
+     Jupyter, the Python `pynq` library (XRT/CMA), and three soft-core MicroBlaze
+     I/O processors, expansion headers bind directly to standard Linux subsystems
+     (`/dev/gpiochip0`, `/dev/spidev0.0`, `/dev/i2c-0`, `/dev/ttyPS1`,
+     `fpga_manager`).
 4. **Verified Boot threat model.** RSA-2048 signatures authenticate FIT
    configurations (kernel, base FDT, and overlays) against the public key
    embedded in `u-boot.img` without burning eFUSEs. Because BootROM loads

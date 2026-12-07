@@ -845,6 +845,25 @@ image and board logs, known limitations and an update plan. A claim of an open
 PL build additionally requires section 8 acceptance; a claim of bit-for-bit
 reproducibility requires successful comparison of independent builds.
 
+### 9.1. Documented differences from stock PYNQ v3.1.1
+
+1. **HDMI RX / HDMI TX video (TMDS):** only the DDC control channel
+   (`/dev/i2c-1`) is active, without high-speed TMDS SERDES, AXI VDMA, or a DRM
+   framebuffer.
+2. **QSPI flash (16 MiB):** intentionally disabled in the Device Tree to prevent
+   accidental flash overwrites.
+3. **ALSA PCM streaming audio:** tone PWM and windowed PDM bit-density sysfs
+   attributes are implemented, without a CIC decimator and ALSA DMA driver for
+   `.wav` capture/playback.
+4. **Arduino A0..A5 analog inputs:** internal die XADC telemetry works, while
+   external pins A0..A5 are currently routed as 3.3 V digital EMIO GPIOs rather
+   than differential VAUX analog pairs.
+5. **PYNQ software stack and MicroBlaze IOPs:** instead of Ubuntu, `apt`,
+   Jupyter, the Python `pynq` library (XRT/CMA), and three soft-core MicroBlaze
+   processors, expansion headers expose standard Linux kernel interfaces
+   (`/dev/gpiochip0`, `/dev/spidev0.0`, `/dev/i2c-0`, `/dev/ttyPS1`,
+   `fpga_manager`).
+
 ## 10. Related guides
 
 - [Yocto base system](PYNQ-Z1-Yocto-Base-System-Guildeline-EN.md).
