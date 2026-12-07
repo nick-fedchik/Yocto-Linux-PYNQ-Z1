@@ -2,9 +2,30 @@
 `default_nettype none
 
 module main (
-    input  wire [1:0] sw,
-    input  wire [3:0] btns,
-    output wire [3:0] leds
+    input  wire [1:0]  sw,
+    input  wire [3:0]  btns,
+    output wire [3:0]  leds,
+    output wire [5:0]  rgb_leds,
+    output wire        aud_pwm,
+    output wire        aud_sd,
+    output wire        m_clk,
+    input  wire        m_data,
+    inout  wire [7:0]  ja,
+    inout  wire [7:0]  jb,
+    input  wire        ck_uart_rx,
+    output wire        ck_uart_tx,
+    inout  wire [11:0] ck_io_low,
+    inout  wire [5:0]  ck_a,
+    inout  wire [16:0] ck_io_high,
+    inout  wire        crypto_sda,
+    inout  wire        ck_sck,
+    inout  wire        ck_mosi,
+    inout  wire        ck_miso,
+    inout  wire        ck_ss,
+    inout  wire        ck_scl,
+    inout  wire        ck_sda,
+    inout  wire        hdmi_tx_scl,
+    inout  wire        hdmi_tx_sda
 );
     wire [3:0] fclk_unbuf;
     wire [3:0] fclk_resetn;
@@ -103,8 +124,58 @@ module main (
         .sw(sw),
         .btns(btns),
         .leds(leds),
+        .rgb_leds(rgb_leds),
+        .aud_pwm(aud_pwm),
+        .aud_sd(aud_sd),
+        .m_clk(m_clk),
+        .m_data(m_data),
         .irq(pl_irq_f2p0)
     );
+
+    // Zynq PS7 EMIO bidirectional expansion routing (52 EMIO GPIO + I2C0/1 + SPI0 + UART1)
+    wire [63:0] emio_gpio_o;
+    wire [63:0] emio_gpio_tn;
+    wire [51:0] emio_gpio_i_52;
+    wire [63:0] emio_gpio_i = {12'b0, emio_gpio_i_52};
+
+    genvar gi;
+    generate
+        for (gi = 0; gi < 8; gi = gi + 1) begin : gen_ja
+            IOBUF u_iobuf_ja (.I(emio_gpio_o[gi]), .O(emio_gpio_i_52[gi]), .T(~emio_gpio_tn[gi]), .IO(ja[gi]));
+            IOBUF u_iobuf_jb (.I(emio_gpio_o[8 + gi]), .O(emio_gpio_i_52[8 + gi]), .T(~emio_gpio_tn[8 + gi]), .IO(jb[gi]));
+        end
+        for (gi = 0; gi < 12; gi = gi + 1) begin : gen_ck_low
+            IOBUF u_iobuf_ck_low (.I(emio_gpio_o[16 + gi]), .O(emio_gpio_i_52[16 + gi]), .T(~emio_gpio_tn[16 + gi]), .IO(ck_io_low[gi]));
+        end
+        for (gi = 0; gi < 6; gi = gi + 1) begin : gen_ck_a
+            IOBUF u_iobuf_ck_a (.I(emio_gpio_o[28 + gi]), .O(emio_gpio_i_52[28 + gi]), .T(~emio_gpio_tn[28 + gi]), .IO(ck_a[gi]));
+        end
+        for (gi = 0; gi < 17; gi = gi + 1) begin : gen_ck_high
+            IOBUF u_iobuf_ck_high (.I(emio_gpio_o[34 + gi]), .O(emio_gpio_i_52[34 + gi]), .T(~emio_gpio_tn[34 + gi]), .IO(ck_io_high[gi]));
+        end
+    endgenerate
+    IOBUF u_iobuf_crypto (.I(emio_gpio_o[51]), .O(emio_gpio_i_52[51]), .T(~emio_gpio_tn[51]), .IO(crypto_sda));
+
+    wire i2c0_sclo, i2c0_scltn, i2c0_scli;
+    wire i2c0_sdao, i2c0_sdatn, i2c0_sdai;
+    IOBUF u_iobuf_i2c0_scl (.I(i2c0_sclo), .O(i2c0_scli), .T(~i2c0_scltn), .IO(ck_scl));
+    IOBUF u_iobuf_i2c0_sda (.I(i2c0_sdao), .O(i2c0_sdai), .T(~i2c0_sdatn), .IO(ck_sda));
+
+    wire i2c1_sclo, i2c1_scltn, i2c1_scli;
+    wire i2c1_sdao, i2c1_sdatn, i2c1_sdai;
+    IOBUF u_iobuf_i2c1_scl (.I(i2c1_sclo), .O(i2c1_scli), .T(~i2c1_scltn), .IO(hdmi_tx_scl));
+    IOBUF u_iobuf_i2c1_sda (.I(i2c1_sdao), .O(i2c1_sdai), .T(~i2c1_sdatn), .IO(hdmi_tx_sda));
+
+    wire        spi0_sclko, spi0_sclktn, spi0_sclki;
+    wire        spi0_mo,    spi0_motn,   spi0_si;
+    wire        spi0_so,    spi0_stn,    spi0_mi;
+    wire [2:0]  spi0_sson;
+    wire        spi0_ssntn;
+    wire        spi0_ss_unused;
+    IOBUF u_iobuf_spi0_sck  (.I(spi0_sclko),    .O(spi0_sclki),     .T(~spi0_sclktn), .IO(ck_sck));
+    IOBUF u_iobuf_spi0_mosi (.I(spi0_mo),       .O(spi0_si),        .T(~spi0_motn),   .IO(ck_mosi));
+    IOBUF u_iobuf_spi0_miso (.I(spi0_so),       .O(spi0_mi),        .T(~spi0_stn),    .IO(ck_miso));
+    IOBUF u_iobuf_spi0_ss0  (.I(spi0_sson[0]),  .O(spi0_ss_unused), .T(~spi0_ssntn),  .IO(ck_ss));
 
     /*
      * Instantiate the Zynq-7000 PS7 hard macro (Yosys share/yosys/xilinx/cells_xtra.v)
@@ -185,11 +256,21 @@ module main (
         .EMIOENET1GMIIRXER(1'b0),
         .EMIOENET1GMIITXCLK(1'b0),
         .EMIOENET1MDIOI(1'b0),
-        .EMIOGPIOI(64'b0),
-        .EMIOI2C0SCLI(1'b0),
-        .EMIOI2C0SDAI(1'b0),
-        .EMIOI2C1SCLI(1'b0),
-        .EMIOI2C1SDAI(1'b0),
+        .EMIOGPIOO(emio_gpio_o),
+        .EMIOGPIOTN(emio_gpio_tn),
+        .EMIOGPIOI(emio_gpio_i),
+        .EMIOI2C0SCLO(i2c0_sclo),
+        .EMIOI2C0SCLTN(i2c0_scltn),
+        .EMIOI2C0SDAO(i2c0_sdao),
+        .EMIOI2C0SDATN(i2c0_sdatn),
+        .EMIOI2C0SCLI(i2c0_scli),
+        .EMIOI2C0SDAI(i2c0_sdai),
+        .EMIOI2C1SCLO(i2c1_sclo),
+        .EMIOI2C1SCLTN(i2c1_scltn),
+        .EMIOI2C1SDAO(i2c1_sdao),
+        .EMIOI2C1SDATN(i2c1_sdatn),
+        .EMIOI2C1SCLI(i2c1_scli),
+        .EMIOI2C1SDAI(i2c1_sdai),
         .EMIOPJTAGTCK(1'b0),
         .EMIOPJTAGTDI(1'b0),
         .EMIOPJTAGTMS(1'b0),
@@ -203,14 +284,22 @@ module main (
         .EMIOSDIO1CMDI(1'b0),
         .EMIOSDIO1DATAI(4'b0),
         .EMIOSDIO1WP(1'b0),
-        .EMIOSPI0MI(1'b0),
-        .EMIOSPI0SCLKI(1'b0),
-        .EMIOSPI0SI(1'b0),
-        .EMIOSPI0SSIN(1'b0),
+        .EMIOSPI0MO(spi0_mo),
+        .EMIOSPI0MOTN(spi0_motn),
+        .EMIOSPI0SCLKO(spi0_sclko),
+        .EMIOSPI0SCLKTN(spi0_sclktn),
+        .EMIOSPI0SO(spi0_so),
+        .EMIOSPI0STN(spi0_stn),
+        .EMIOSPI0SSON(spi0_sson),
+        .EMIOSPI0SSNTN(spi0_ssntn),
+        .EMIOSPI0MI(spi0_mi),
+        .EMIOSPI0SCLKI(spi0_sclki),
+        .EMIOSPI0SI(spi0_si),
+        .EMIOSPI0SSIN(1'b1),
         .EMIOSPI1MI(1'b0),
         .EMIOSPI1SCLKI(1'b0),
         .EMIOSPI1SI(1'b0),
-        .EMIOSPI1SSIN(1'b0),
+        .EMIOSPI1SSIN(1'b1),
         .EMIOSRAMINTIN(1'b0),
         .EMIOTRACECLK(1'b0),
         .EMIOTTC0CLKI(3'b0),
@@ -220,11 +309,12 @@ module main (
         .EMIOUART0DSRN(1'b0),
         .EMIOUART0RIN(1'b0),
         .EMIOUART0RX(1'b0),
+        .EMIOUART1TX(ck_uart_tx),
         .EMIOUART1CTSN(1'b0),
         .EMIOUART1DCDN(1'b0),
         .EMIOUART1DSRN(1'b0),
         .EMIOUART1RIN(1'b0),
-        .EMIOUART1RX(1'b0),
+        .EMIOUART1RX(ck_uart_rx),
         .EMIOUSB0VBUSPWRFAULT(1'b0),
         .EMIOUSB1VBUSPWRFAULT(1'b0),
         .EMIOWDTCLKI(1'b0),

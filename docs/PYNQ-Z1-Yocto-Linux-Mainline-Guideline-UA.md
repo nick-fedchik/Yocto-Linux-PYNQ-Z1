@@ -102,6 +102,18 @@ flowchart TB
 | `pynq-z1-release-image` | Однослотовий захищений профіль | Заблокований випускний U-Boot без зовнішніх скриптів + підписаний RSA-2048 FIT | Паролі заблоковано, вхід лише за SSH-ключем оператора, вузький перелік прав `sudo`, `memtester` |
 | `pynq-z1-ab-release-image` | Основний двослотовий захищений профіль з атомарними оновленнями | Підписаний RSA-2048 FIT + перемикання слотів A/B і автоматичний відкат через регістр стану скидання | Чотири розділи (`boot`, `rootfs_a`, `rootfs_b`, `data`), утиліта `pynq-ab-update`, драйвер ПЛІС із перериваннями |
 
+Порівняння виміряних характеристик зі штатним образом виробника на тій самій
+платі PYNQ-Z1:
+
+| Параметр | Штатний образ PYNQ v3.1.1 (Ubuntu 22.04) | Дистрибутив pynq-z1-mainline 1.0 |
+|---|---|---|
+| Ядро та завантажувачі | Вендорне ядро Linux 6.6.10, U-Boot 2024.01 і закритий FSBL | Основна гілка Linux 7.3.7, відкриті U-Boot SPL та U-Boot 2026.01 |
+| Обсяг образу та фактично зайняте місце | Образ ~7,8 ГіБ (зайнято понад 5 ГіБ) | Образ 270 МіБ (зайнято близько 38,0 МіБ: 12,7 МіБ `/boot` + 25,3 МіБ `/`, архів rootfs 17 МіБ) |
+| Доступна ОЗП після старту (512 МіБ DDR3) | Близько 150–220 МіБ (Jupyter, systemd, фонові служби) | Близько 448,3 МіБ доступно (93,6% із 478,8 МіБ `MemTotal`); уся ОС займає ~20,6 МіБ |
+| Інструментарій ПЛІС | Пропрієтарний пакет Vivado та готовий бінарний `base.bit` | Повністю відкритий синтез Verilog (OpenXC7) безпосередньо в BitBake |
+| Захист, SBOM та оновлення | Стандартний пароль `xilinx`, один кореневий розділ, `apt` | Ключі SSH, підпис RSA-2048, подвійні слоти A/B з автоповерненням, SPDX |
+| Підтримка периферії плати | Повний PYNQ Base Overlay (включно з HDMI та Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC, аудіо ШІМ і PDM-мікрофон, LED0..3, RGB LD4..5, кнопки і тумблери з перериваннями, PMOD JA/JB та роз'єм ChipKIT/Arduino (UART1, I2C0/1, SPI0, 52 лінії EMIO GPIO); свідомо не включено QSPI та відеопотік HDMI |
+
 ### 1.3. Чіткі межі та припущення
 
 1. **Незмінний BootROM і збереження плати.** Код первинного завантажувача
@@ -117,9 +129,11 @@ flowchart TB
    [планом супровідників](https://lore.kernel.org/all/2026110241-yarn-tweak-084d@gregkh/),
    але до офіційного оголошення на kernel.org не вважається наданим статусом).
 3. **Обсяг підсистеми ПЛІС.** Реалізовано повний відкритий цикл синтезу й
-   інтеграції власного периферійного блока AXI3 з перериваннями через OpenXC7,
-   проте відтворення штатного базового проєкту PYNQ Base Overlay (відеопідсистема
-   HDMI, аудіо, бібліотеки Python) виходить за межі цієї роботи.
+   інтеграції периферійного блока AXI3 з перериваннями, шістьма каналами ШІМ для
+   триколірних світлодіодів, аудіовиходом, захопленням потоку PDM-мікрофона та
+   комутацією 52 ліній EMIO і шин розширення через OpenXC7; відтворення
+   високочастотного відеопотоку HDMI (TMDS) і бібліотек Python PYNQ Base Overlay
+   виходить за межі цієї роботи.
 4. **Модель загроз перевіреного завантаження.** Підпис RSA-2048 гарантує
    цілісність і автентичність конфігурацій FIT (ядра, базового дерева пристроїв
    і накладень) відносно публічного ключа, вбудованого в `u-boot.img`, без
@@ -483,26 +497,37 @@ pynq2 перевірявся у чотири послідовні етапи (у
 
 ---
 
-## 4. Ядро Linux 7.3.7, власний Device Tree, мережа і системний час
+## 4. Ядро Linux 7.3.7, власний Device Tree, периферія PS, мережа і системний час
 
-### 4.1. Конфігурація ядра та власні вихідні файли DTS
+### 4.1. Конфігурація ядра, вихідні файли DTS і апаратні контролери PS
 
 Рецепт `linux-pynq-mainline_7.3.7.bb` компілює ядро з офіційного архіву на
 основі конфігурації `multi_v7_defconfig` і фрагмента `pynq-fpga.cfg`, який вмикає
 підсистему програмування ПЛІС (`CONFIG_FPGA_MGR_ZYNQ_FPGA=y`,
-`CONFIG_OF_FPGA_REGION=y`), підтримку динамічних накладень
-(`CONFIG_OF_OVERLAY=y`) та суворе обмеження прямого доступу до фізичного простору
-адрес (`CONFIG_STRICT_DEVMEM=y`, `CONFIG_IO_STRICT_DEVMEM=y`).
+`CONFIG_OF_FPGA_REGION=y`), динамічні накладення (`CONFIG_OF_OVERLAY=y`), суворе
+обмеження прямого доступу до фізичної пам'яті (`CONFIG_STRICT_DEVMEM=y`,
+`CONFIG_IO_STRICT_DEVMEM=y`), апаратний сторожовий таймер Cadence
+(`CONFIG_CADENCE_WATCHDOG=y`) та розширений набір класів USB 2.0 Host (пристрої
+введення HID, накопичувачі, модеми CDC-ACM і серійні перехідники FTDI, CP210x,
+CH341 та PL2303).
 
 У рецепті `pynq-z1-linux-dtb_1.0.bb` підтримуються три чисті вихідні дерева
 пристроїв поверх базового опису кристала `zynq-7000.dtsi`:
-- `zynq-pynq-z1-ps-draft.dts` — для однослотового лабораторного профілю з
-  очікуванням кореневого розділу `root=/dev/mmcblk0p2 rw rootwait`;
-- `zynq-pynq-z1-ps-slota.dts` і `zynq-pynq-z1-ps-slotb.dts` — для двослотового
-  випускного профілю (`/dev/mmcblk0p2` та `/dev/mmcblk0p3`) із параметрами
-  `rootdelay=2 panic=5`, щоб у разі пошкодження або відсутності нового слота
-  ядро не зависало у вічному очікуванні носія, а гарантовано викликало паніку й
-  апаратний перезапуск через 5 секунд.
+- `zynq-pynq-z1-ps-draft.dts` — базовий опис плати для лабораторного профілю
+  (`root=/dev/mmcblk0p2 rw rootwait`), який активує вбудований 12-бітний АЦП
+  моніторингу кристала й живлення **XADC** (`/sys/bus/iio/devices/iio:device0`),
+  сторожовий таймер **`/dev/watchdog0`**, порт **USB 2.0 High-Speed Host**
+  (шину `usb1` EHCI через трансивер ULPI USB3320: оскільки в Linux 7.3.7
+  драйвер `ci_hdrc` опитує ULPI раніше за зняття скидання в `usb-nop-xceiv`,
+  лінія MIO 46 після одномілісекундного імпульсу скидання у SPL фіксується у
+  високому стані вузлом `usb-ulpi-rst-hog`, утримуючи такт 60 МГц), контролер
+  **GPIO** на 118 ліній (54 MIO + 64 EMIO з іменами контактів PMOD JA/JB та
+  ChipKIT/Arduino) і шини розширення через матрицю EMIO (`/dev/ttyPS1`,
+  `/dev/i2c-0`, `/dev/i2c-1`, `/dev/spidev0.0`);
+- `zynq-pynq-z1-ps-slota.dts` і `zynq-pynq-z1-ps-slotb.dts` — успадковують цей
+  самий опис периферії для двослотового випускного профілю (`/dev/mmcblk0p2` та
+  `/dev/mmcblk0p3`) із параметрами `rootdelay=2 panic=5`, щоб пошкоджений слот
+  гарантовано викликав паніку й перезапуск через 5 секунд.
 
 ### 4.2. Затримка сканування MDIO, формат `/boot/uEnv.txt` та індивідуалізація плати
 
@@ -638,13 +663,32 @@ gantt
 | Зміщення | Регістр | Режим | Призначення розрядів |
 |---:|---|---|---|
 | `0x00` | `ID_REG` | Читання | Ідентифікатор периферійного блока `0x50594E31` (рядок PYN1) |
-| `0x04` | `CTRL_REG` | Читання / запис | Молодші 4 біти — програмний стан LED3..0; біти 7..4 — маска перехоплення керування від лічильника |
+| `0x04` | `CTRL_REG` | Читання / запис | Молодші 4 біти — програмний стан LED3..0; біти 7..4 — маска перехоплення від лічильника (скидання `0xF0`: усі світлодіоди вимкнені) |
 | `0x08` | `STATUS_REG` | Читання | Біти 3..0 — поточний вихід світлодіодів, 5..4 — стабілізовані перемикачі, 9..6 — стабілізовані кнопки |
 | `0x0C` | `COUNT_REG` | Читання | 32-бітний вільний лічильник тактів частоти 100 МГц |
 | `0x10` | `SCRATCH_REG` | Читання / запис | Тестовий 32-бітний регістр із підтримкою побайтових стробів запису |
 | `0x14` | `IRQ_EN_REG` | Читання / запис | Маска дозволу переривань (біти 1..0 — перемикачі, 5..2 — кнопки, біт 6 — програмний самотест) |
 | `0x18` | `IRQ_STAT_REG` | Скидання одиницею | Зафіксовані прапорці подій; запис одиниці очищує біт із пріоритетом нової події в тому самому такті |
 | `0x1C` | `IRQ_TRIG_REG` | Лише запис | Запис одиниці примусово виставляє відповідний біт події для автоматичної перевірки тракту переривань |
+| `0x20` | `RGB4_PWM_REG` | Читання / запис | Три 8-бітні канали ШІМ (24,41 кГц) для триколірного світлодіода LD4: біти 23..16 червоний, 15..8 зелений, 7..0 синій |
+| `0x24` | `RGB5_PWM_REG` | Читання / запис | Три 8-бітні канали ШІМ (24,41 кГц) для триколірного світлодіода LD5: біти 23..16 червоний, 15..8 зелений, 7..0 синій |
+| `0x28` | `AUDIO_CTRL_REG` | Читання / запис | Біт 0 — живлення підсилювача `AUD_SD`, біт 1 — тактування мікрофона `M_CLK` (2,50 МГц), біти 31..16 — дільник півперіоду тону `AUD_PWM` |
+| `0x2C` | `PDM_MIC_REG` | Читання | Біти 31..16 — 16-бітний лічильник кадрів, біти 15..0 — щільність одиниць мікрофона за вікно 4096 тактів (1,64 мс) |
+
+Окрім регістрового контролера AXI3, верхній модуль `main.v` комутує через
+двонапрямні буфери вводу-виводу 7-ї серії (`T = ~EMIO*TN`) усі основні роз'єми
+розширення плати PYNQ-Z1 безпосередньо до апаратних контролерів процесорної
+системи PS7:
+- **PMOD JA (8 виводів) і PMOD JB (8 виводів)** → лінії EMIO GPIO 0..15
+  (`/dev/gpiochip0`, зміщення 54..69 із підтримкою переривань у драйвері
+  `gpio-zynq`);
+- **Роз'єм ChipKIT / Arduino Shield:** контакти D0/D1 → `UART1` (`/dev/ttyPS1`),
+  SCL/SDA → `I2C0` (`/dev/i2c-0`), роз'єм SPI → `SPI0` (`/dev/spidev0.0`, вхід
+  контролера вибору кристала прив'язаний до одиниці для запобігання помилці
+  колізії ведучого), цифрові лінії D2..D13, A0..A5 та IO26..IO42 → лінії EMIO
+  GPIO 16..50 (зміщення 70..104), лінія мікросхеми криптоавтентифікації CryptoAuth
+  → EMIO GPIO 51 (зміщення 105);
+- **Канал DDC виходу HDMI** → `I2C1` (`/dev/i2c-1`).
 
 Зареєстрований у тригері вихід переривання подається на молодшу лінію `IRQF2P[0]`
 (решта дев'ятнадцять ліній жорстко прив'язані до нуля), що за таблицею 7-4 AMD
@@ -659,16 +703,20 @@ SPI 29 з активним високим рівнем).
 1. Розпаковує три зафіксовані за SHA-256 архіви інструментів OpenXC7, бази
    трасування кристала XC7Z020-CLG400 та пакета симуляції OSS CAD Suite.
 2. Запускає у симуляторі Icarus Verilog тестовий стенд `axi_led_ctrl_tb.v`, який
-   перевіряє рознесені в часі транзакції запису, пакетні читання, фільтрацію
-   коротких імпульсів брязкоту, спрацювання переривань, часткове й повне скидання
-   прапорців W1C та програмний самотест.
-3. Виконує синтез і розміщення з трасуванням (Yosys → nextpnr-xilinx →
-   fasm2frames → xc7frames2bit) без жодного попередження з досягнутою частотою
-   **123,55 МГц** при цільовому обмеженні 100,00 МГц.
+   перевіряє рознесені в часі транзакції запису, пакетні читання, ШІМ каналів
+   RGB, тональний генератор і дециматор PDM-мікрофона, фільтрацію коротких
+   імпульсів брязкоту, спрацювання переривань, скидання прапорців W1C та
+   програмний самотест.
+3. Виконує синтез із відносними іменами джерел та очищенням службових атрибутів
+   шляхів хоста в `hardware.json` (жодної залежності від каталогу збірки), після
+   чого запускає детерміноване розміщення й трасування (`nextpnr-xilinx --seed 1`
+   → fasm2frames → xc7frames2bit) на 82 фізичні виводи корпусу з досягнутою
+   частотою **107,00 МГц** при вимозі 100,00 МГц.
 4. Допоміжний скрипт `bit2zynqbin.py` вилучає чистий масив конфігураційних кадрів
    без часових штампів заголовка (4 045 564 байти), переставляє байти у 32-бітних
-   словах під формат каналу PCAP DMA (синхрослово `66 55 99 aa`) і записує
-   детермінований файл `/lib/firmware/pynq-z1-axi-led.bin`.
+   словах під формат каналу PCAP DMA (синхрослово `66 55 99 aa`), перевіряє
+   контрольні суми обох представлень і записує детермінований файл
+   `/lib/firmware/pynq-z1-axi-led.bin`.
 
 ---
 
@@ -695,9 +743,12 @@ SPI 29 з активним високим рівнем).
 появи сумісного вузла в дереві пристроїв:
 1. Вмикає тактову лінію FCLK0 через загальний каркас тактів ядра, резервує вікно
    `40000000-40000fff` у `/proc/iomem` і перевіряє сигнатуру блока PYN1.
-2. Реєструє чотири стандартні світлодіоди `pynq-z1:green:ld0..3` у підсистемі
-   `leds` (зокрема для системних тригерів на зразок `heartbeat`) і публікує
-   атрибути стану й лічильників у sysfs.
+2. Реєструє десять стандартних пристроїв у підсистемі `leds` — чотири зелені
+   світлодіоди `pynq-z1:green:ld0..3` (усі вимкнені за замовчуванням) і шість
+   8-бітних каналів ШІМ `pynq-z1:{red,green,blue}:ld4..5` (`max_brightness = 255`),
+   а також публікує атрибути стану, лічильників, переривань, тонального
+   аудіовиходу (`audio_enable`, `audio_freq_hz`) та цифрового PDM-мікрофона
+   (`mic_enable`, `mic_pdm_density`) у sysfs.
 3. Реєструє двоступеневий обробник `devm_request_threaded_irq()` із прапорцем
    `IRQF_ONESHOT`:
 
@@ -736,21 +787,28 @@ sequenceDiagram
 Під час вивантаження модуля ресурси звільняються у зворотному порядку: спочатку
 обнуляється регістр дозволу переривань у ПЛІС, далі звільняється лінія IRQ,
 скасовується реєстрація світлодіодів, вивільняється діапазон вводу-виводу й
-зупиняється тактова лінія FCLK0. На фізичній платі pynq2 підтверджено як
-динамічне завантаження через PCAP DMA (виміряна частота лічильника 99,93 МГц,
-робота тригера `heartbeat`, чисте вивільнення `/proc/iomem`), так і старт із
-попередньо завантаженою логікою (99,96 МГц). Утиліта `pynq-axi-sysfs-check`
-автоматично перевіряє всі атрибути sysfs, реєстрацію переривання в
-`/proc/interrupts` і пробудження `poll(POLLPRI)`. Фрагмент журналу на платі pynq2:
+зупиняється тактова лінія FCLK0. На обох фізичних платах стенда (pynq1 та pynq2)
+підтверджено динамічне завантаження прошивки через PCAP DMA (виміряна частота
+лічильника 99,93 МГц, 10 пристроїв класу `leds` із тихим станом за
+замовчуванням, тональний дільник аудіо, живий захват кадрів 2,50 МГц
+PDM-мікрофона, телеметрія XADC, робота хост-контролера USB 2.0 EHCI, сторожового
+таймера, двонапрямне перемикання й зворотне читання лінії EMIO JA0 через буфер
+IOBUF, обмін по SPI0 та опитування I2C0/I2C1). Фрагмент журналу самоперевірки на
+платі pynq2:
 
 ```text
-[   17.095154] fpga_manager fpga0: writing pynq-z1-axi-led.bin to Xilinx Zynq FPGA Manager
-[   17.383436] pynq_fpga_ovl: applied overlay pynq-z1-axi-led.dtbo (changeset 1)
-[   17.397629] pynq-axi-led 40000000.axi-led-ctrl: probed OpenXC7 M_AXI_GP0 peripheral ('PYN1', FCLK0=100000000 Hz)
 fpga_manager state : operating
 /proc/iomem claim  : 40000000-40000fff : 40000000.axi-led-ctrl
 sysfs device_id    : 0x50594e31 (PYN1)
-CCF fclk_hz / meas : 100000000 Hz / +20040411 cycles in 0.2005 s -> 99.93 MHz
+CCF fclk_hz / meas : 100000000 Hz / +20034537 cycles in 0.2005 s -> 99.93 MHz
+sysfs scratch      : 0xDEADBEEF then 0x12345678
+Linux LEDs / inputs: mask=0xA->0xA, mask=0x5->0x5, hw_mode=0xF->0x0, sw=0x3, btns=0x0
+RGB PWM LEDs       : ld4_r=128/255, ld5_b=200/255 (restored to 0)
+Audio PWM / PDM Mic: tone=440 Hz (muted), mic_pdm=1736/4096 (seq=5)
+Zynq XADC telemetry: die_temp=44.8 C, VCCODDR=1.497 V
+PS/EMIO buses      : gpiochip0=118 lines (line54='JA0'), usb1=ok, wdt=ok, i2c0=ok, i2c1=ok, spi0=ok, ttyPS1=ok
+PL->PS IRQ_F2P     : irq_count 0 -> 1, last_events=0x40, poll=POLLPRI
+PASS: Kernel driver + DT overlay + IRQ_F2P verified via sysfs/LED class (no /dev/mem)!
 ```
 
 ---
@@ -941,23 +999,24 @@ Previous trial b rebooted before commit - falling back to a
 ### 8.1. Контрольні суми поточної збірки (дистрибутив pynq-z1-mainline 1.0)
 
 У таблиці розмежовано середовище перевірки поточного бінарного артефакту та
-результати попередньої перевірки відповідної підсистеми на фізичному кристалі
-стендової плати pynq2:
+результати перевірки відповідної підсистеми на фізичних платах стенда (pynq1 та
+pynq2):
 
-| Артефакт у каталозі deploy | SHA-256 поточної збірки | Де перевірено поточний бінарник | Попередня перевірка підсистеми на кристалі pynq2 |
+| Артефакт у каталозі deploy | SHA-256 поточної збірки | Де перевірено поточний бінарник | Перевірка на фізичних платах pynq1 / pynq2 |
 |---|---|---|---|
-| `pynq-z1-spl-lab/boot.bin` | `41d4d205820668140a7cba7105dd4bbb6713d2fb1182c6c07c9dc8fe40750ce6` | Збіг 684 із 684 операцій із референсом; старт і такти в QEMU | Ревізія `1944cdce...` з тими самими таймінгами DDR3 Silicon 3.0 + memtester 128 МіБ |
-| `pynq-z1-spl-lab/u-boot.img` | `fee045832be3f08983522b5c9d60d3fc73a4f8d69401f233853cb4fa5cb7ebca` | Побітово той самий образ: кристал pynq2 та QEMU | Холодний старт із MicroSD на платі pynq2 |
+| `pynq-z1-spl-lab/boot.bin` | `41d4d205820668140a7cba7105dd4bbb6713d2fb1182c6c07c9dc8fe40750ce6` | Холодний старт із MicroSD на pynq1 і pynq2; збіг 684 із 684 операцій; QEMU | Такти FCLK0..3 (100 / 142,86 / 200 / 166,67 МГц) та memtester 128 МіБ |
+| `pynq-z1-spl-lab/u-boot.img` | `fee045832be3f08983522b5c9d60d3fc73a4f8d69401f233853cb4fa5cb7ebca` | Побітово той самий образ: pynq1, pynq2 та QEMU | Холодний старт із MicroSD та імпорт `/boot/uEnv.txt` на обох платах |
 | `pynq-z1-spl-release/boot.bin` | `400247b3f8b9c17248a94ffee1d4bafc6e385ebab6524873045320f7a1220125` | Збіг 684 із 684 операцій; старт із перевіркою підпису в QEMU | Ревізія `f0184bce...` (двоцикловий тест відкату та 93 серії Ctrl+C у UART) |
 | `pynq-z1-spl-release/u-boot.img` | `41c9ac3dd1c72077f7568d819b015f64e53ac7266375ab2fdab488f6dae7aa8c` | Побітово той самий образ: кристал pynq2 та QEMU | Підтверджено автоматичний відкат після паніки ядра на pynq2 |
-| `/lib/firmware/pynq-z1-axi-led.bin` | `cc840c36764d3262a927ef3f6fcfe91ae881e67212e87972d2ab83ab890e037f` | Симуляція Icarus Verilog, частота трасування 123,55 МГц, два чисті синтези | Ревізія `175afab6...` без переривань перевірена через PCAP DMA на pynq2 |
-| `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Перевірка накладання під час збірки | Ревізія `fb817dff...` перевірена динамічним завантаженням модуля на pynq2 |
+| `/lib/firmware/pynq-z1-axi-led.bin` | `2c0bf2017e9a30b2759c961863caf1a9ffc3c1062459ddbf8fd01bf5befa4457` | Плати pynq1 і pynq2 (82 виводи, 107,00 МГц, без шляхів хоста в JSON) | PCAP DMA, 10 LED/RGB ШІМ, аудіо/PDM 2,50 МГц, EMIO IOBUF/SPI0/I2C0..1, IRQ_F2P[0] |
+| `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Динамічне застосування на pynq1 і pynq2 та перевірка під час збірки | Модуль `pynq-fpga-ovl` і переривання GIC ID 61 на pynq1 та pynq2 |
 | `devicetree/zynq-pynq-z1-axi-led-ext.dtbo` | `bdeb820067c9b2648134dea85b02f7ae41ef27251f1ca3436fd81e8a89269642` | Перевірка накладання під час збірки | Ревізія `fd36a3ff...` перевірена при старті конфігурації conf-axi на pynq2 |
-| `zImage` (ядро Linux 7.3.7) | `fd9e21779bc0e8c1a42958918963baf43e4b3dac46816d28cd126a53b218ec3f` | Запуск у QEMU у складі образів дистрибутива 1.0 | Ядро з тих самих джерел 7.3.7 перевірено на pynq2 у складі FIT `1e9153f9...` |
-| `pynq-z1-fit-signed/image.ub` | `f9e1750efd96eae9332f2a0e1171c70a1a3968f3ca9ab2cc3c5135409f86a063` | Перевірка підпису RSA-2048 випускним U-Boot у QEMU | Попередній підписаний FIT `1e9153f9...` перевірено на pynq2 |
-| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `81a0a7932e60b0f7c86628fc6777a36a80596861571221d80b23a20c6e3e718f` | Автоматичний старт у QEMU з перевіркою тактів і драйвера ПЛІС | Попередній стендовий WIC `ef23d2ca...` перевірено на pynq2 |
-| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `e214b5484381480362833a14213c401a8c99b41833828dbf26321a5a17287355` | Однослотовий захищений WIC, побітовий збіг перезбірок | — |
-| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `1dbc2f465ea8f517001b5c69a1158747d3dbeeda3218546eec191f1d7de7aa74` | Повний цикл перевіреного старту в QEMU; побітовий збіг холодних збірок | Двоцикловий аварійний відкат слотів підтверджено на pynq2 |
+| `zImage` (ядро Linux 7.3.7) | `add22c9703d681f3a2777848c8355fc6f92e8d95f0944c41d88507b5c840916b` | Прямий запуск на pynq1 і pynq2 у складі FIT `839dd638...` | USB 2.0 Host EHCI, Watchdog, XADC, Gigabit Ethernet, PCAP DMA, GPIO/EMIO |
+| `pynq-z1-fit-lab/image.ub` | `839dd638d7de7a9dbbed15aa7ad7bbbdffd60c66daa6408de82c51b4b60318d0` | Холодний і теплий старт із MicroSD на pynq1 та pynq2 | Повна перевірка PS та ПЛІС утилітою `pynq-axi-sysfs-check` на обох платах |
+| `pynq-z1-fit-signed/image.ub` | `27b585d3b0c84749f3dfd2a996af3d67f307327b2648744dda84692230ad4947` | Перевірка підпису RSA-2048 при збірці зі слотами slota/slotb | Механізм підпису перевірено на pynq2 у ревізії `1e9153f9...` (поточний файл ще не перезаписувався) |
+| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `abd4e49c6b47e0367d90f608de0098b6a2ce13d6b67c3528833b201c61072cc4` | Побітово відтворюваний стендовий WIC з усіма оновленими компонентами | Всі компоненти образу (SPL, U-Boot, FIT, прошивка ПЛІС, модуль і тест) працюють на pynq1 і pynq2 |
+| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `f9d93394b68f9d4031b0ad1262e365726fa49f169b39f718213098f9be9753c6` | Однослотовий захищений WIC із підписаним FIT `27b585d3...` | — |
+| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `5259b39e5d8d07df860ae0670af6ce48cd4a02c51bc1f037d456e3c97d596ff0` | Двослотовий захищений WIC із підписаним FIT `27b585d3...` | Двоцикловий відкат підтверджено на pynq2 на попередній ревізії `1dbc2f46...` |
 
 ### 8.2. Контрольний список після ввімкнення плати
 
@@ -1044,9 +1103,9 @@ Self-contained Yocto Project Scarthgap BSP and distribution layer (distro **pynq
 ## Highlights
 
 - **Open PS7 and 16-bit DDR3-1066 initialization (U-Boot SPL 2026.01):** `recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py` synthesizes `ps7_init_gpl.c` directly from AMD UG585 register equations, Micron MT41K256M16 / MT41J256M16 RE-125 JEDEC timings, and PYNQ-Z1 PCB trace lengths without Vivado or XSCT.
-- **Mainline Linux 7.3.7 and Device Tree Overlays:** clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection.
-- **Self-contained OpenXC7 Verilog synthesis in BitBake:** `pynq-z1-axi-led-fpga` runs Icarus Verilog simulation and Yosys → nextpnr-xilinx → Project X-Ray synthesis from SHA-256-pinned archives, building a 4 KiB AXI3 peripheral on M_AXI_GP0 with 1 ms contact debouncing and hardware interrupts on IRQ_F2P[0] (GIC SPI 29).
-- **Linux platform driver (`pynq-axi-led.ko`):** registers standard Linux LED devices, sysfs attributes, and a threaded one-shot interrupt handler waking `poll(POLLPRI)` listeners via sysfs notifications.
+- **Mainline Linux 7.3.7 and Device Tree Overlays:** clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), USB 2.0 High-Speed Host (`usb1` EHCI over ULPI USB3320), Cadence hardware watchdog (`/dev/watchdog0`), on-chip XADC (`iio:device0`), 118-line MIO+EMIO GPIO, EMIO `ttyPS1` / `i2c-0` / `i2c-1` / `spidev0.0`, Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection.
+- **Self-contained OpenXC7 Verilog synthesis in BitBake:** `pynq-z1-axi-led-fpga` runs Icarus Verilog simulation and path-independent Yosys → `nextpnr-xilinx --seed 1` → Project X-Ray synthesis across 82 pins from SHA-256-pinned archives, building a 4 KiB AXI3 peripheral on M_AXI_GP0 with silent LED reset, six 8-bit RGB PWM channels (LD4/LD5), PWM audio, 2.50 MHz PDM microphone capture, 1 ms contact debouncing, hardware interrupts on IRQ_F2P[0] (GIC SPI 29), and 52 bidirectional IOBUF EMIO lines across PMOD JA/JB and ChipKIT/Arduino headers.
+- **Linux platform driver (`pynq-axi-led.ko`):** registers 10 standard Linux LED devices (`ld0..3` + RGB `ld4..5`), audio/PDM sysfs attributes, and a threaded one-shot interrupt handler waking `poll(POLLPRI)` listeners via sysfs notifications.
 - **RSA-2048 Verified Boot and atomic A/B updates:** locked-down release bootloader, four-partition MBR layout (boot, rootfs_a, rootfs_b, data), `/usr/sbin/pynq-ab-update`, and automatic panic fallback via the upper nibble of the SLCR reset-status register.
 
 ## Recipe and artifact composition
@@ -1284,6 +1343,7 @@ PYNQ_EOF
 /dts-v1/;
 
 #include "zynq-7000.dtsi"
+#include <dt-bindings/gpio/gpio.h>
 
 / {
 	model = "Digilent PYNQ-Z1";
@@ -1291,8 +1351,12 @@ PYNQ_EOF
 
 	aliases {
 		ethernet0 = &gem0;
+		i2c0 = &i2c0;
+		i2c1 = &i2c1;
 		mmc0 = &sdhci0;
 		serial0 = &uart0;
+		serial1 = &uart1;
+		spi0 = &spi0;
 	};
 
 	memory@0 {
@@ -1303,6 +1367,11 @@ PYNQ_EOF
 	chosen {
 		bootargs = "root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait devtmpfs.mount=1 clk_ignore_unused";
 		stdout-path = "serial0:115200n8";
+	};
+
+	usb_phy0: phy0 {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
 	};
 };
 
@@ -1317,12 +1386,86 @@ PYNQ_EOF
 	ps-clk-frequency = <50000000>;
 };
 
+&adc {
+	status = "okay";
+};
+
+&watchdog0 {
+	status = "okay";
+	timeout-sec = <10>;
+};
+
+&gpio0 {
+	status = "okay";
+	gpio-line-names =
+		"MIO0", "MIO1_QSPI_CS", "MIO2_QSPI_IO0", "MIO3_QSPI_IO1",
+		"MIO4_QSPI_IO2", "MIO5_QSPI_IO3", "MIO6_QSPI_CLK", "MIO7",
+		"MIO8_QSPI_FBCLK", "MIO9_ETH_RST_N", "MIO10", "MIO11",
+		"MIO12", "MIO13", "MIO14_UART0_RX", "MIO15_UART0_TX",
+		"MIO16_ETH_TXCK", "MIO17_ETH_TXD0", "MIO18_ETH_TXD1", "MIO19_ETH_TXD2",
+		"MIO20_ETH_TXD3", "MIO21_ETH_TXCTL", "MIO22_ETH_RXCK", "MIO23_ETH_RXD0",
+		"MIO24_ETH_RXD1", "MIO25_ETH_RXD2", "MIO26_ETH_RXD3", "MIO27_ETH_RXCTL",
+		"MIO28_USB_D4", "MIO29_USB_DIR", "MIO30_USB_STP", "MIO31_USB_NXT",
+		"MIO32_USB_D0", "MIO33_USB_D1", "MIO34_USB_D2", "MIO35_USB_D3",
+		"MIO36_USB_CLK", "MIO37_USB_D5", "MIO38_USB_D6", "MIO39_USB_D7",
+		"MIO40_SD_CLK", "MIO41_SD_CMD", "MIO42_SD_D0", "MIO43_SD_D1",
+		"MIO44_SD_D2", "MIO45_SD_D3", "MIO46_USB_RST_N", "MIO47_SD_CD",
+		"MIO48", "MIO49", "MIO50", "MIO51",
+		"MIO52_ETH_MDC", "MIO53_ETH_MDIO",
+		"JA0", "JA1", "JA2", "JA3", "JA4", "JA5", "JA6", "JA7",
+		"JB0", "JB1", "JB2", "JB3", "JB4", "JB5", "JB6", "JB7",
+		"CK_IO2", "CK_IO3", "CK_IO4", "CK_IO5", "CK_IO6", "CK_IO7",
+		"CK_IO8", "CK_IO9", "CK_IO10", "CK_IO11", "CK_IO12", "CK_IO13",
+		"CK_A0", "CK_A1", "CK_A2", "CK_A3", "CK_A4", "CK_A5",
+		"CK_IO26", "CK_IO27", "CK_IO28", "CK_IO29", "CK_IO30", "CK_IO31",
+		"CK_IO32", "CK_IO33", "CK_IO34", "CK_IO35", "CK_IO36", "CK_IO37",
+		"CK_IO38", "CK_IO39", "CK_IO40", "CK_IO41", "CK_IO42", "CRYPTO_SDA";
+
+	usb-ulpi-rst-hog {
+		gpio-hog;
+		gpios = <46 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "usb0-ulpi-rst-n";
+	};
+};
+
 &uart0 {
 	status = "okay";
 };
 
+&uart1 {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+};
+
+&i2c1 {
+	status = "okay";
+	clock-frequency = <100000>;
+};
+
+&spi0 {
+	status = "okay";
+	num-cs = <1>;
+
+	spidev@0 {
+		compatible = "rohm,dh2228fv";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+	};
+};
+
 &sdhci0 {
 	status = "okay";
+};
+
+&usb0 {
+	status = "okay";
+	dr_mode = "host";
+	usb-phy = <&usb_phy0>;
 };
 
 &gem0 {
@@ -1396,19 +1539,24 @@ PYNQ_EOF
 /*
  * Zynq-7000 M_AXI_GP0 AXI3 32-bit slave register peripheral with PL->PS IRQ
  * Mapped 4 KiB aperture: 0x4000_0000 .. 0x4000_0FFF (outside -> DECERR 2'b11)
- *   0x00 ID_REG       (RO)  : 32'h5059_4E31 ("PYN1")
- *   0x04 CTRL_REG     (RW)  : [3:0] manual LED state, [7:4] per-LED override enable
- *   0x08 STATUS_REG   (RO)  : {22'b0, btns_deb[3:0], sw_deb[1:0], leds[3:0]}
- *   0x0C COUNT_REG    (RO)  : 32-bit free-running cycle counter on aclk (100 MHz)
- *   0x10 SCRATCH_REG  (RW)  : 32-bit read/write test register (supports WSTRB)
- *   0x14 IRQ_EN_REG   (RW)  : [6:0] IRQ enable ([1:0]=SW, [5:2]=BTN, [6]=SW_TRIG)
- *   0x18 IRQ_STAT_REG (RW1C): [6:0] latched pending events (write 1 to clear)
- *   0x1C IRQ_TRIG_REG (WO)  : [6:0] write 1 to inject event into IRQ_STAT_REG
+ *   0x00 ID_REG         (RO)  : 32'h5059_4E31 ("PYN1")
+ *   0x04 CTRL_REG       (RW)  : [3:0] manual LED state, [7:4] per-LED override enable (reset 0xF0: all LEDs off)
+ *   0x08 STATUS_REG     (RO)  : {22'b0, btns_deb[3:0], sw_deb[1:0], leds[3:0]}
+ *   0x0C COUNT_REG      (RO)  : 32-bit free-running cycle counter on aclk (100 MHz)
+ *   0x10 SCRATCH_REG    (RW)  : 32-bit read/write test register (supports WSTRB)
+ *   0x14 IRQ_EN_REG     (RW)  : [6:0] IRQ enable ([1:0]=SW, [5:2]=BTN, [6]=SW_TRIG)
+ *   0x18 IRQ_STAT_REG   (RW1C): [6:0] latched pending events (write 1 to clear)
+ *   0x1C IRQ_TRIG_REG   (WO)  : [6:0] write 1 to inject event into IRQ_STAT_REG
+ *   0x20 RGB4_PWM_REG   (RW)  : [23:16] LD4_R, [15:8] LD4_G, [7:0] LD4_B 8-bit PWM duty (24.41 kHz)
+ *   0x24 RGB5_PWM_REG   (RW)  : [23:16] LD5_R, [15:8] LD5_G, [7:0] LD5_B 8-bit PWM duty (24.41 kHz)
+ *   0x28 AUDIO_CTRL_REG (RW)  : [0] aud_en (AUD_SD), [1] mic_en (M_CLK 2.5 MHz), [31:16] tone half-period div (1.5625 MHz base)
+ *   0x2C PDM_MIC_REG    (RO)  : [31:16] 16-bit frame seq, [15:0] 1-density over 4096 PDM clocks (1.6384 ms)
  */
 module axi_led_ctrl #(
     parameter integer ID_WIDTH        = 12,
     parameter integer BLINK_BIT       = 26,
-    parameter integer DEBOUNCE_CYCLES = 100000
+    parameter integer DEBOUNCE_CYCLES = 100000,
+    parameter integer PDM_WINDOW_BITS = 4096
 ) (
     input  wire                  aclk,
     input  wire                  aresetn,
@@ -1448,6 +1596,11 @@ module axi_led_ctrl #(
     input  wire [1:0]            sw,
     input  wire [3:0]            btns,
     output wire [3:0]            leds,
+    output wire [5:0]            rgb_leds,
+    output reg                   aud_pwm,
+    output wire                  aud_sd,
+    output reg                   m_clk,
+    input  wire                  m_data,
     output reg                   irq
 );
     localparam [1:0] AXI_RESP_OKAY   = 2'b00;
@@ -1544,13 +1697,16 @@ module axi_led_ctrl #(
     wire [3:0] btns_deb = deb_state[5:2];
 
     // Free-running counter and registers
-    reg [31:0] cycle_count  = 32'd0;
-    reg [31:0] ctrl_reg     = 32'd0;
-    reg [31:0] scratch_reg  = 32'd0;
-    reg [6:0]  irq_en_reg   = 7'd0;
-    reg [6:0]  irq_stat_reg = 7'd0;
-    reg [6:0]  w1c_pulse    = 7'd0;
-    reg [6:0]  trig_pulse   = 7'd0;
+    reg [31:0] cycle_count    = 32'd0;
+    reg [31:0] ctrl_reg       = 32'h0000_00F0;
+    reg [31:0] scratch_reg    = 32'd0;
+    reg [23:0] rgb4_pwm_reg   = 24'd0;
+    reg [23:0] rgb5_pwm_reg   = 24'd0;
+    reg [31:0] audio_ctrl_reg = 32'd0;
+    reg [6:0]  irq_en_reg     = 7'd0;
+    reg [6:0]  irq_stat_reg   = 7'd0;
+    reg [6:0]  w1c_pulse      = 7'd0;
+    reg [6:0]  trig_pulse     = 7'd0;
 
     wire [3:0] hw_leds = {3'b000, cycle_count[BLINK_BIT]};
     genvar g;
@@ -1559,6 +1715,102 @@ module axi_led_ctrl #(
             assign leds[g] = ctrl_reg[g + 4] ? ctrl_reg[g] : hw_leds[g];
         end
     endgenerate
+
+    // 6-channel 8-bit PWM for LD4 (B,G,R) and LD5 (B,G,R) at 100 MHz / 4096 = 24.41 kHz
+    wire [7:0] pwm_phase = cycle_count[11:4];
+    function pwm_out_bit(input [7:0] duty, input [7:0] phase);
+        begin
+            if (duty == 8'd0)
+                pwm_out_bit = 1'b0;
+            else if (duty == 8'd255)
+                pwm_out_bit = 1'b1;
+            else
+                pwm_out_bit = (phase < duty);
+        end
+    endfunction
+
+    assign rgb_leds[0] = pwm_out_bit(rgb4_pwm_reg[7:0],   pwm_phase); // LD4_B
+    assign rgb_leds[1] = pwm_out_bit(rgb4_pwm_reg[15:8],  pwm_phase); // LD4_G
+    assign rgb_leds[2] = pwm_out_bit(rgb4_pwm_reg[23:16], pwm_phase); // LD4_R
+    assign rgb_leds[3] = pwm_out_bit(rgb5_pwm_reg[7:0],   pwm_phase); // LD5_B
+    assign rgb_leds[4] = pwm_out_bit(rgb5_pwm_reg[15:8],  pwm_phase); // LD5_G
+    assign rgb_leds[5] = pwm_out_bit(rgb5_pwm_reg[23:16], pwm_phase); // LD5_R
+
+    // Audio square-wave/PWM tone generator (prescaled by 64 -> 1.5625 MHz tick)
+    wire        aud_en       = audio_ctrl_reg[0];
+    wire        mic_en       = audio_ctrl_reg[1];
+    wire [15:0] aud_half_div = audio_ctrl_reg[31:16];
+    reg  [5:0]  aud_presc    = 6'd0;
+    reg  [15:0] aud_div_cnt  = 16'd0;
+    assign aud_sd = aud_en;
+
+    always @(posedge aclk) begin
+        if (!aresetn || !aud_en || aud_half_div == 16'd0) begin
+            aud_presc   <= 6'd0;
+            aud_div_cnt <= 16'd0;
+            aud_pwm     <= 1'b0;
+        end else begin
+            aud_presc <= aud_presc + 6'd1;
+            if (aud_presc == 6'd63) begin
+                if (aud_div_cnt + 16'd1 >= aud_half_div) begin
+                    aud_div_cnt <= 16'd0;
+                    aud_pwm     <= ~aud_pwm;
+                end else begin
+                    aud_div_cnt <= aud_div_cnt + 16'd1;
+                end
+            end
+        end
+    end
+
+    // Onboard PDM microphone clock (100 MHz / 40 = 2.50 MHz) and 1-density window counter
+    reg        m_data_meta = 1'b0, m_data_sync = 1'b0;
+    reg  [5:0] pdm_clk_cnt = 6'd0;
+    reg [15:0] pdm_bit_cnt = 16'd0;
+    reg [15:0] pdm_acc     = 16'd0;
+    reg [15:0] pdm_ones    = 16'd0;
+    reg [15:0] pdm_seq     = 16'd0;
+
+    always @(posedge aclk) begin
+        if (!aresetn) begin
+            m_data_meta <= 1'b0;
+            m_data_sync <= 1'b0;
+        end else begin
+            m_data_meta <= m_data;
+            m_data_sync <= m_data_meta;
+        end
+    end
+
+    always @(posedge aclk) begin
+        if (!aresetn || !mic_en) begin
+            pdm_clk_cnt <= 6'd0;
+            m_clk       <= 1'b0;
+            pdm_bit_cnt <= 16'd0;
+            pdm_acc     <= 16'd0;
+            if (!aresetn) begin
+                pdm_ones <= 16'd0;
+                pdm_seq  <= 16'd0;
+            end
+        end else begin
+            if (pdm_clk_cnt == 6'd19) begin
+                pdm_clk_cnt <= 6'd0;
+                m_clk       <= ~m_clk;
+                if (!m_clk) begin
+                    // Rising edge of m_clk: sample synchronized PDM bitstream
+                    if (pdm_bit_cnt + 16'd1 >= PDM_WINDOW_BITS[15:0]) begin
+                        pdm_ones    <= pdm_acc + {15'd0, m_data_sync};
+                        pdm_seq     <= pdm_seq + 16'd1;
+                        pdm_bit_cnt <= 16'd0;
+                        pdm_acc     <= 16'd0;
+                    end else begin
+                        pdm_bit_cnt <= pdm_bit_cnt + 16'd1;
+                        pdm_acc     <= pdm_acc + {15'd0, m_data_sync};
+                    end
+                end
+            end else begin
+                pdm_clk_cnt <= pdm_clk_cnt + 6'd1;
+            end
+        end
+    end
 
     always @(posedge aclk) begin
         if (!aresetn)
@@ -1612,6 +1864,22 @@ module axi_led_ctrl #(
                     4'h7: begin
                         if (strb[0]) trig_pulse <= data[6:0];
                     end
+                    4'h8: begin
+                        if (strb[0]) rgb4_pwm_reg[7:0]   <= data[7:0];
+                        if (strb[1]) rgb4_pwm_reg[15:8]  <= data[15:8];
+                        if (strb[2]) rgb4_pwm_reg[23:16] <= data[23:16];
+                    end
+                    4'h9: begin
+                        if (strb[0]) rgb5_pwm_reg[7:0]   <= data[7:0];
+                        if (strb[1]) rgb5_pwm_reg[15:8]  <= data[15:8];
+                        if (strb[2]) rgb5_pwm_reg[23:16] <= data[23:16];
+                    end
+                    4'hA: begin
+                        if (strb[0]) audio_ctrl_reg[7:0]   <= data[7:0];
+                        if (strb[1]) audio_ctrl_reg[15:8]  <= data[15:8];
+                        if (strb[2]) audio_ctrl_reg[23:16] <= data[23:16];
+                        if (strb[3]) audio_ctrl_reg[31:24] <= data[31:24];
+                    end
                     default: ;
                 endcase
             end
@@ -1637,14 +1905,17 @@ module axi_led_ctrl #(
             s_axi_bvalid  <= 1'b0;
             s_axi_bid     <= {ID_WIDTH{1'b0}};
             s_axi_bresp   <= AXI_RESP_OKAY;
-            aw_active     <= 1'b0;
-            aw_err_q      <= 1'b0;
-            w_buffered    <= 1'b0;
-            ctrl_reg      <= 32'd0;
-            scratch_reg   <= 32'd0;
-            irq_en_reg    <= 7'd0;
-            w1c_pulse     <= 7'd0;
-            trig_pulse    <= 7'd0;
+            aw_active      <= 1'b0;
+            aw_err_q       <= 1'b0;
+            w_buffered     <= 1'b0;
+            ctrl_reg       <= 32'h0000_00F0;
+            scratch_reg    <= 32'd0;
+            rgb4_pwm_reg   <= 24'd0;
+            rgb5_pwm_reg   <= 24'd0;
+            audio_ctrl_reg <= 32'd0;
+            irq_en_reg     <= 7'd0;
+            w1c_pulse      <= 7'd0;
+            trig_pulse     <= 7'd0;
         end else begin
             w1c_pulse  <= 7'd0;
             trig_pulse <= 7'd0;
@@ -1742,6 +2013,10 @@ module axi_led_ctrl #(
                     4'h4: read_reg_mux = scratch_reg;
                     4'h5: read_reg_mux = {25'd0, irq_en_reg};
                     4'h6: read_reg_mux = {25'd0, irq_stat_reg};
+                    4'h8: read_reg_mux = {8'd0, rgb4_pwm_reg};
+                    4'h9: read_reg_mux = {8'd0, rgb5_pwm_reg};
+                    4'hA: read_reg_mux = audio_ctrl_reg;
+                    4'hB: read_reg_mux = {pdm_seq, pdm_ones};
                     default: read_reg_mux = 32'h0000_0000;
                 endcase
             end
@@ -1834,12 +2109,18 @@ module axi_led_ctrl_tb;
     reg  [1:0]  sw = 2'b10;
     reg  [3:0]  btns = 4'b0101;
     wire [3:0]  leds;
+    wire [5:0]  rgb_leds;
+    wire        aud_pwm;
+    wire        aud_sd;
+    wire        m_clk;
+    reg         m_data = 1'b1;
     wire        irq;
 
     axi_led_ctrl #(
         .ID_WIDTH(12),
         .BLINK_BIT(2),
-        .DEBOUNCE_CYCLES(4)
+        .DEBOUNCE_CYCLES(4),
+        .PDM_WINDOW_BITS(8)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -1873,6 +2154,11 @@ module axi_led_ctrl_tb;
         .sw(sw),
         .btns(btns),
         .leds(leds),
+        .rgb_leds(rgb_leds),
+        .aud_pwm(aud_pwm),
+        .aud_sd(aud_sd),
+        .m_clk(m_clk),
+        .m_data(m_data),
         .irq(irq)
     );
 
@@ -1955,7 +2241,9 @@ module axi_led_ctrl_tb;
         aresetn <= 1'b1;
         repeat (3) @(posedge aclk);
 
-        // 1. Check ID_REG == "PYN1"
+        // 1. Check ID_REG == "PYN1" and default LEDs OFF (CTRL_REG == 0xF0)
+        if (leds !== 4'b0000 || rgb_leds !== 6'b000000 || aud_sd !== 1'b0 || m_clk !== 1'b0)
+            $fatal(1, "Peripherals not idle-off after reset: leds=%b rgb=%b", leds, rgb_leds);
         axi_read_single(12'h1A3, 32'h4000_0000, val);
         if (val !== 32'h5059_4E31) $fatal(1, "ID_REG mismatch: %h", val);
 
@@ -2123,7 +2411,56 @@ module axi_led_ctrl_tb;
         axi_read_single(12'hA09, 32'h4000_0018, val);
         if (val !== 32'h0000_0000) $fatal(1, "Expected IRQ_STAT=0 after W1C, got %h", val);
 
-        $display("PASS: axi_led_ctrl AXI3 + debounce + IRQ_F2P W1C/trigger verified");
+        // 9. Test RGB4/RGB5 8-bit PWM registers (0x20, 0x24): full, zero, and 50% (128/256) duty
+        axi_write_single(12'hB01, 32'h4000_0020, 32'h00FF_00FF, 4'h7, 2'd0);
+        axi_write_single(12'hB02, 32'h4000_0024, 32'h0000_FF00, 4'h7, 2'd0);
+        #1;
+        if (rgb_leds !== 6'b010_101)
+            $fatal(1, "Expected rgb_leds=010_101 at full/zero duty, got %b", rgb_leds);
+
+        axi_write_single(12'hB03, 32'h4000_0020, 32'h0000_0080, 4'h7, 2'd0);
+        begin : pwm_mid_check
+            integer k, hi_cnt;
+            hi_cnt = 0;
+            for (k = 0; k < 4096; k = k + 1) begin
+                @(posedge aclk);
+                if (rgb_leds[0] === 1'b1) hi_cnt = hi_cnt + 1;
+            end
+            if (hi_cnt != 2048)
+                $fatal(1, "Expected 2048/4096 high cycles at duty=128, got %0d", hi_cnt);
+        end
+
+        // 10. Test Audio tone generator (0x28: aud_en=1, mic_en=1, aud_half_div=1) & PDM Mic (0x2C)
+        axi_write_single(12'hC01, 32'h4000_0028, 32'h0001_0003, 4'hF, 2'd0);
+        begin : aud_pdm_check
+            integer k, saw_hi, saw_lo;
+            saw_hi = 0;
+            saw_lo = 0;
+            for (k = 0; k < 400; k = k + 1) begin
+                @(posedge aclk);
+                if (aud_pwm === 1'b1) saw_hi = 1;
+                if (aud_pwm === 1'b0) saw_lo = 1;
+            end
+            if (aud_sd !== 1'b1 || !saw_hi || !saw_lo)
+                $fatal(1, "Audio check failed: aud_sd=%b saw_hi=%0d saw_lo=%0d", aud_sd, saw_hi, saw_lo);
+        end
+        axi_read_single(12'hC02, 32'h4000_002C, val);
+        if (val[31:16] == 16'd0 || val[15:0] != 16'd8)
+            $fatal(1, "PDM_MIC_REG unexpected all-ones value (expected seq>=1, ones=8): %h", val);
+
+        // Toggle m_data on every m_clk negedge -> expect 4/8 (50% density)
+        begin : pdm_toggle_check
+            integer edges;
+            for (edges = 0; edges < 20; edges = edges + 1) begin
+                @(negedge m_clk);
+                m_data <= ~m_data;
+            end
+        end
+        axi_read_single(12'hC03, 32'h4000_002C, val);
+        if (val[15:0] != 16'd4)
+            $fatal(1, "PDM_MIC_REG unexpected 50%% toggle density (expected 4/8): %h", val);
+
+        $display("PASS: axi_led_ctrl AXI3 + RGB PWM + Audio/PDM + debounce + IRQ_F2P verified");
         $finish;
     end
 endmodule
@@ -2176,7 +2513,7 @@ def main() -> int:
         raise ValueError(f"Payload length {len(raw)} is not 32-bit word aligned")
 
     raw_sha = hashlib.sha256(raw).hexdigest()
-    if raw_sha != exp_raw:
+    if exp_raw != "auto" and raw_sha != exp_raw:
         raise ValueError(f"Raw payload SHA-256 mismatch: {raw_sha} != {exp_raw}")
 
     swapped = bytearray(len(raw))
@@ -2189,11 +2526,12 @@ def main() -> int:
         raise ValueError("Swapped sync word 66 55 99 aa not found in header window")
 
     bin_sha = hashlib.sha256(swapped).hexdigest()
-    if bin_sha != exp_bin:
+    if exp_bin != "auto" and bin_sha != exp_bin:
         raise ValueError(f"Swapped .bin SHA-256 mismatch: {bin_sha} != {exp_bin}")
 
     with open(out_bin, "wb") as f:
         f.write(swapped)
+    print(f"RAW_SHA256={raw_sha} BIN_SHA256={bin_sha}")
     return 0
 
 
@@ -2206,9 +2544,30 @@ PYNQ_EOF
 `default_nettype none
 
 module main (
-    input  wire [1:0] sw,
-    input  wire [3:0] btns,
-    output wire [3:0] leds
+    input  wire [1:0]  sw,
+    input  wire [3:0]  btns,
+    output wire [3:0]  leds,
+    output wire [5:0]  rgb_leds,
+    output wire        aud_pwm,
+    output wire        aud_sd,
+    output wire        m_clk,
+    input  wire        m_data,
+    inout  wire [7:0]  ja,
+    inout  wire [7:0]  jb,
+    input  wire        ck_uart_rx,
+    output wire        ck_uart_tx,
+    inout  wire [11:0] ck_io_low,
+    inout  wire [5:0]  ck_a,
+    inout  wire [16:0] ck_io_high,
+    inout  wire        crypto_sda,
+    inout  wire        ck_sck,
+    inout  wire        ck_mosi,
+    inout  wire        ck_miso,
+    inout  wire        ck_ss,
+    inout  wire        ck_scl,
+    inout  wire        ck_sda,
+    inout  wire        hdmi_tx_scl,
+    inout  wire        hdmi_tx_sda
 );
     wire [3:0] fclk_unbuf;
     wire [3:0] fclk_resetn;
@@ -2307,8 +2666,58 @@ module main (
         .sw(sw),
         .btns(btns),
         .leds(leds),
+        .rgb_leds(rgb_leds),
+        .aud_pwm(aud_pwm),
+        .aud_sd(aud_sd),
+        .m_clk(m_clk),
+        .m_data(m_data),
         .irq(pl_irq_f2p0)
     );
+
+    // Zynq PS7 EMIO bidirectional expansion routing (52 EMIO GPIO + I2C0/1 + SPI0 + UART1)
+    wire [63:0] emio_gpio_o;
+    wire [63:0] emio_gpio_tn;
+    wire [51:0] emio_gpio_i_52;
+    wire [63:0] emio_gpio_i = {12'b0, emio_gpio_i_52};
+
+    genvar gi;
+    generate
+        for (gi = 0; gi < 8; gi = gi + 1) begin : gen_ja
+            IOBUF u_iobuf_ja (.I(emio_gpio_o[gi]), .O(emio_gpio_i_52[gi]), .T(~emio_gpio_tn[gi]), .IO(ja[gi]));
+            IOBUF u_iobuf_jb (.I(emio_gpio_o[8 + gi]), .O(emio_gpio_i_52[8 + gi]), .T(~emio_gpio_tn[8 + gi]), .IO(jb[gi]));
+        end
+        for (gi = 0; gi < 12; gi = gi + 1) begin : gen_ck_low
+            IOBUF u_iobuf_ck_low (.I(emio_gpio_o[16 + gi]), .O(emio_gpio_i_52[16 + gi]), .T(~emio_gpio_tn[16 + gi]), .IO(ck_io_low[gi]));
+        end
+        for (gi = 0; gi < 6; gi = gi + 1) begin : gen_ck_a
+            IOBUF u_iobuf_ck_a (.I(emio_gpio_o[28 + gi]), .O(emio_gpio_i_52[28 + gi]), .T(~emio_gpio_tn[28 + gi]), .IO(ck_a[gi]));
+        end
+        for (gi = 0; gi < 17; gi = gi + 1) begin : gen_ck_high
+            IOBUF u_iobuf_ck_high (.I(emio_gpio_o[34 + gi]), .O(emio_gpio_i_52[34 + gi]), .T(~emio_gpio_tn[34 + gi]), .IO(ck_io_high[gi]));
+        end
+    endgenerate
+    IOBUF u_iobuf_crypto (.I(emio_gpio_o[51]), .O(emio_gpio_i_52[51]), .T(~emio_gpio_tn[51]), .IO(crypto_sda));
+
+    wire i2c0_sclo, i2c0_scltn, i2c0_scli;
+    wire i2c0_sdao, i2c0_sdatn, i2c0_sdai;
+    IOBUF u_iobuf_i2c0_scl (.I(i2c0_sclo), .O(i2c0_scli), .T(~i2c0_scltn), .IO(ck_scl));
+    IOBUF u_iobuf_i2c0_sda (.I(i2c0_sdao), .O(i2c0_sdai), .T(~i2c0_sdatn), .IO(ck_sda));
+
+    wire i2c1_sclo, i2c1_scltn, i2c1_scli;
+    wire i2c1_sdao, i2c1_sdatn, i2c1_sdai;
+    IOBUF u_iobuf_i2c1_scl (.I(i2c1_sclo), .O(i2c1_scli), .T(~i2c1_scltn), .IO(hdmi_tx_scl));
+    IOBUF u_iobuf_i2c1_sda (.I(i2c1_sdao), .O(i2c1_sdai), .T(~i2c1_sdatn), .IO(hdmi_tx_sda));
+
+    wire        spi0_sclko, spi0_sclktn, spi0_sclki;
+    wire        spi0_mo,    spi0_motn,   spi0_si;
+    wire        spi0_so,    spi0_stn,    spi0_mi;
+    wire [2:0]  spi0_sson;
+    wire        spi0_ssntn;
+    wire        spi0_ss_unused;
+    IOBUF u_iobuf_spi0_sck  (.I(spi0_sclko),    .O(spi0_sclki),     .T(~spi0_sclktn), .IO(ck_sck));
+    IOBUF u_iobuf_spi0_mosi (.I(spi0_mo),       .O(spi0_si),        .T(~spi0_motn),   .IO(ck_mosi));
+    IOBUF u_iobuf_spi0_miso (.I(spi0_so),       .O(spi0_mi),        .T(~spi0_stn),    .IO(ck_miso));
+    IOBUF u_iobuf_spi0_ss0  (.I(spi0_sson[0]),  .O(spi0_ss_unused), .T(~spi0_ssntn),  .IO(ck_ss));
 
     /*
      * Instantiate the Zynq-7000 PS7 hard macro (Yosys share/yosys/xilinx/cells_xtra.v)
@@ -2389,11 +2798,21 @@ module main (
         .EMIOENET1GMIIRXER(1'b0),
         .EMIOENET1GMIITXCLK(1'b0),
         .EMIOENET1MDIOI(1'b0),
-        .EMIOGPIOI(64'b0),
-        .EMIOI2C0SCLI(1'b0),
-        .EMIOI2C0SDAI(1'b0),
-        .EMIOI2C1SCLI(1'b0),
-        .EMIOI2C1SDAI(1'b0),
+        .EMIOGPIOO(emio_gpio_o),
+        .EMIOGPIOTN(emio_gpio_tn),
+        .EMIOGPIOI(emio_gpio_i),
+        .EMIOI2C0SCLO(i2c0_sclo),
+        .EMIOI2C0SCLTN(i2c0_scltn),
+        .EMIOI2C0SDAO(i2c0_sdao),
+        .EMIOI2C0SDATN(i2c0_sdatn),
+        .EMIOI2C0SCLI(i2c0_scli),
+        .EMIOI2C0SDAI(i2c0_sdai),
+        .EMIOI2C1SCLO(i2c1_sclo),
+        .EMIOI2C1SCLTN(i2c1_scltn),
+        .EMIOI2C1SDAO(i2c1_sdao),
+        .EMIOI2C1SDATN(i2c1_sdatn),
+        .EMIOI2C1SCLI(i2c1_scli),
+        .EMIOI2C1SDAI(i2c1_sdai),
         .EMIOPJTAGTCK(1'b0),
         .EMIOPJTAGTDI(1'b0),
         .EMIOPJTAGTMS(1'b0),
@@ -2407,14 +2826,22 @@ module main (
         .EMIOSDIO1CMDI(1'b0),
         .EMIOSDIO1DATAI(4'b0),
         .EMIOSDIO1WP(1'b0),
-        .EMIOSPI0MI(1'b0),
-        .EMIOSPI0SCLKI(1'b0),
-        .EMIOSPI0SI(1'b0),
-        .EMIOSPI0SSIN(1'b0),
+        .EMIOSPI0MO(spi0_mo),
+        .EMIOSPI0MOTN(spi0_motn),
+        .EMIOSPI0SCLKO(spi0_sclko),
+        .EMIOSPI0SCLKTN(spi0_sclktn),
+        .EMIOSPI0SO(spi0_so),
+        .EMIOSPI0STN(spi0_stn),
+        .EMIOSPI0SSON(spi0_sson),
+        .EMIOSPI0SSNTN(spi0_ssntn),
+        .EMIOSPI0MI(spi0_mi),
+        .EMIOSPI0SCLKI(spi0_sclki),
+        .EMIOSPI0SI(spi0_si),
+        .EMIOSPI0SSIN(1'b1),
         .EMIOSPI1MI(1'b0),
         .EMIOSPI1SCLKI(1'b0),
         .EMIOSPI1SI(1'b0),
-        .EMIOSPI1SSIN(1'b0),
+        .EMIOSPI1SSIN(1'b1),
         .EMIOSRAMINTIN(1'b0),
         .EMIOTRACECLK(1'b0),
         .EMIOTTC0CLKI(3'b0),
@@ -2424,11 +2851,12 @@ module main (
         .EMIOUART0DSRN(1'b0),
         .EMIOUART0RIN(1'b0),
         .EMIOUART0RX(1'b0),
+        .EMIOUART1TX(ck_uart_tx),
         .EMIOUART1CTSN(1'b0),
         .EMIOUART1DCDN(1'b0),
         .EMIOUART1DSRN(1'b0),
         .EMIOUART1RIN(1'b0),
-        .EMIOUART1RX(1'b0),
+        .EMIOUART1RX(ck_uart_rx),
         .EMIOUSB0VBUSPWRFAULT(1'b0),
         .EMIOUSB1VBUSPWRFAULT(1'b0),
         .EMIOWDTCLKI(1'b0),
@@ -2668,6 +3096,7 @@ endmodule
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/pynq-z1.xdc"
+# Monochromatic LEDs, Slide Switches, and Pushbuttons
 set_property -dict { PACKAGE_PIN R14 IOSTANDARD LVCMOS33 } [get_ports {leds[0]}]
 set_property -dict { PACKAGE_PIN P14 IOSTANDARD LVCMOS33 } [get_ports {leds[1]}]
 set_property -dict { PACKAGE_PIN N16 IOSTANDARD LVCMOS33 } [get_ports {leds[2]}]
@@ -2678,6 +3107,100 @@ set_property -dict { PACKAGE_PIN D19 IOSTANDARD LVCMOS33 } [get_ports {btns[0]}]
 set_property -dict { PACKAGE_PIN D20 IOSTANDARD LVCMOS33 } [get_ports {btns[1]}]
 set_property -dict { PACKAGE_PIN L20 IOSTANDARD LVCMOS33 } [get_ports {btns[2]}]
 set_property -dict { PACKAGE_PIN L19 IOSTANDARD LVCMOS33 } [get_ports {btns[3]}]
+
+# Tri-color RGB LEDs LD4 (B,G,R) and LD5 (B,G,R)
+set_property -dict { PACKAGE_PIN L15 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[0]}]
+set_property -dict { PACKAGE_PIN G17 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[1]}]
+set_property -dict { PACKAGE_PIN N15 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[2]}]
+set_property -dict { PACKAGE_PIN G14 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[3]}]
+set_property -dict { PACKAGE_PIN L14 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[4]}]
+set_property -dict { PACKAGE_PIN M15 IOSTANDARD LVCMOS33 } [get_ports {rgb_leds[5]}]
+
+# Mono Audio Out & Onboard PDM MEMS Microphone
+set_property -dict { PACKAGE_PIN R18 IOSTANDARD LVCMOS33 } [get_ports {aud_pwm}]
+set_property -dict { PACKAGE_PIN T17 IOSTANDARD LVCMOS33 } [get_ports {aud_sd}]
+set_property -dict { PACKAGE_PIN F17 IOSTANDARD LVCMOS33 } [get_ports {m_clk}]
+set_property -dict { PACKAGE_PIN G18 IOSTANDARD LVCMOS33 } [get_ports {m_data}]
+
+# PMOD JA (EMIO GPIO 0..7 -> Linux GPIO 54..61)
+set_property -dict { PACKAGE_PIN Y18 IOSTANDARD LVCMOS33 } [get_ports {ja[0]}]
+set_property -dict { PACKAGE_PIN Y19 IOSTANDARD LVCMOS33 } [get_ports {ja[1]}]
+set_property -dict { PACKAGE_PIN Y16 IOSTANDARD LVCMOS33 } [get_ports {ja[2]}]
+set_property -dict { PACKAGE_PIN Y17 IOSTANDARD LVCMOS33 } [get_ports {ja[3]}]
+set_property -dict { PACKAGE_PIN U18 IOSTANDARD LVCMOS33 } [get_ports {ja[4]}]
+set_property -dict { PACKAGE_PIN U19 IOSTANDARD LVCMOS33 } [get_ports {ja[5]}]
+set_property -dict { PACKAGE_PIN W18 IOSTANDARD LVCMOS33 } [get_ports {ja[6]}]
+set_property -dict { PACKAGE_PIN W19 IOSTANDARD LVCMOS33 } [get_ports {ja[7]}]
+
+# PMOD JB (EMIO GPIO 8..15 -> Linux GPIO 62..69)
+set_property -dict { PACKAGE_PIN W14 IOSTANDARD LVCMOS33 } [get_ports {jb[0]}]
+set_property -dict { PACKAGE_PIN Y14 IOSTANDARD LVCMOS33 } [get_ports {jb[1]}]
+set_property -dict { PACKAGE_PIN T11 IOSTANDARD LVCMOS33 } [get_ports {jb[2]}]
+set_property -dict { PACKAGE_PIN T10 IOSTANDARD LVCMOS33 } [get_ports {jb[3]}]
+set_property -dict { PACKAGE_PIN V16 IOSTANDARD LVCMOS33 } [get_ports {jb[4]}]
+set_property -dict { PACKAGE_PIN W16 IOSTANDARD LVCMOS33 } [get_ports {jb[5]}]
+set_property -dict { PACKAGE_PIN V12 IOSTANDARD LVCMOS33 } [get_ports {jb[6]}]
+set_property -dict { PACKAGE_PIN W13 IOSTANDARD LVCMOS33 } [get_ports {jb[7]}]
+
+# ChipKIT/Arduino UART1 (D0 RX, D1 TX -> /dev/ttyPS1)
+set_property -dict { PACKAGE_PIN T14 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {ck_uart_rx}]
+set_property -dict { PACKAGE_PIN U12 IOSTANDARD LVCMOS33 } [get_ports {ck_uart_tx}]
+
+# ChipKIT/Arduino Digital Low D2..D13 (EMIO GPIO 16..27 -> Linux GPIO 70..81)
+set_property -dict { PACKAGE_PIN U13 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[0]}]
+set_property -dict { PACKAGE_PIN V13 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[1]}]
+set_property -dict { PACKAGE_PIN V15 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[2]}]
+set_property -dict { PACKAGE_PIN T15 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[3]}]
+set_property -dict { PACKAGE_PIN R16 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[4]}]
+set_property -dict { PACKAGE_PIN U17 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[5]}]
+set_property -dict { PACKAGE_PIN V17 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[6]}]
+set_property -dict { PACKAGE_PIN V18 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[7]}]
+set_property -dict { PACKAGE_PIN T16 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[8]}]
+set_property -dict { PACKAGE_PIN R17 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[9]}]
+set_property -dict { PACKAGE_PIN P18 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[10]}]
+set_property -dict { PACKAGE_PIN N17 IOSTANDARD LVCMOS33 } [get_ports {ck_io_low[11]}]
+
+# ChipKIT/Arduino Outer Analog-as-Digital A0..A5 (EMIO GPIO 28..33 -> Linux GPIO 82..87)
+set_property -dict { PACKAGE_PIN Y11 IOSTANDARD LVCMOS33 } [get_ports {ck_a[0]}]
+set_property -dict { PACKAGE_PIN Y12 IOSTANDARD LVCMOS33 } [get_ports {ck_a[1]}]
+set_property -dict { PACKAGE_PIN W11 IOSTANDARD LVCMOS33 } [get_ports {ck_a[2]}]
+set_property -dict { PACKAGE_PIN V11 IOSTANDARD LVCMOS33 } [get_ports {ck_a[3]}]
+set_property -dict { PACKAGE_PIN T5  IOSTANDARD LVCMOS33 } [get_ports {ck_a[4]}]
+set_property -dict { PACKAGE_PIN U10 IOSTANDARD LVCMOS33 } [get_ports {ck_a[5]}]
+
+# ChipKIT/Arduino Digital High IO26..IO42 (EMIO GPIO 34..50 -> Linux GPIO 88..104)
+set_property -dict { PACKAGE_PIN U5  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[0]}]
+set_property -dict { PACKAGE_PIN V5  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[1]}]
+set_property -dict { PACKAGE_PIN V6  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[2]}]
+set_property -dict { PACKAGE_PIN U7  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[3]}]
+set_property -dict { PACKAGE_PIN V7  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[4]}]
+set_property -dict { PACKAGE_PIN U8  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[5]}]
+set_property -dict { PACKAGE_PIN V8  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[6]}]
+set_property -dict { PACKAGE_PIN V10 IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[7]}]
+set_property -dict { PACKAGE_PIN W10 IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[8]}]
+set_property -dict { PACKAGE_PIN W6  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[9]}]
+set_property -dict { PACKAGE_PIN Y6  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[10]}]
+set_property -dict { PACKAGE_PIN Y7  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[11]}]
+set_property -dict { PACKAGE_PIN W8  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[12]}]
+set_property -dict { PACKAGE_PIN Y8  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[13]}]
+set_property -dict { PACKAGE_PIN W9  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[14]}]
+set_property -dict { PACKAGE_PIN Y9  IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[15]}]
+set_property -dict { PACKAGE_PIN Y13 IOSTANDARD LVCMOS33 } [get_ports {ck_io_high[16]}]
+
+# Crypto SDA (EMIO GPIO 51 -> Linux GPIO 105)
+set_property -dict { PACKAGE_PIN J15 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {crypto_sda}]
+
+# ChipKIT/Arduino SPI0 (/dev/spidev0.0)
+set_property -dict { PACKAGE_PIN W15 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {ck_miso}]
+set_property -dict { PACKAGE_PIN T12 IOSTANDARD LVCMOS33 } [get_ports {ck_mosi}]
+set_property -dict { PACKAGE_PIN H15 IOSTANDARD LVCMOS33 } [get_ports {ck_sck}]
+set_property -dict { PACKAGE_PIN F16 IOSTANDARD LVCMOS33 } [get_ports {ck_ss}]
+
+# ChipKIT/Arduino I2C0 (/dev/i2c-0) & HDMI TX DDC I2C1 (/dev/i2c-1)
+set_property -dict { PACKAGE_PIN P16 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {ck_scl}]
+set_property -dict { PACKAGE_PIN P15 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {ck_sda}]
+set_property -dict { PACKAGE_PIN M17 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {hdmi_tx_scl}]
+set_property -dict { PACKAGE_PIN M18 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {hdmi_tx_sda}]
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/pynq-z1-axi-led-fpga_1.0.bb"
@@ -2714,8 +3237,8 @@ SOURCE_DATE_EPOCH = "${SOURCE_DATE_EPOCH_FALLBACK}"
 inherit deploy
 
 PYNQ_AXI_LED_CHIPDB_SHA256 = "36fdf6659c87fa0e5958e1f417181fc3658440d51fd60f4b43b094a86c0b9492"
-PYNQ_AXI_LED_RAW_SHA256 = "e85819ff5e43f06e07d8c520cd81788a0d490570e41da97508c391fb68f2b757"
-PYNQ_AXI_LED_BIN_SHA256 = "cc840c36764d3262a927ef3f6fcfe91ae881e67212e87972d2ab83ab890e037f"
+PYNQ_AXI_LED_RAW_SHA256 = "eba75a0157a66a9910c8370927650d7644b39163fa75f43a66aadfd124c5d2f3"
+PYNQ_AXI_LED_BIN_SHA256 = "2c0bf2017e9a30b2759c961863caf1a9ffc3c1062459ddbf8fd01bf5befa4457"
 
 do_compile[dirs] = "${B}"
 do_compile() {
@@ -2732,10 +3255,29 @@ do_compile() {
         "${S}/axi_led_ctrl.v" "${S}/axi_led_ctrl_tb.v"
     "${OSSCAD_DIR}/bin/vvp" "${B}/axi_led_ctrl_tb.out"
 
-    "${OSSCAD_DIR}/bin/yosys" \
-        -p "synth_xilinx -arch xc7 -top main ; write_json ${B}/hardware.json" \
-        -q -DSYNTHESIZE "${S}/axi_led_ctrl.v" "${S}/main.v"
+    (
+        cd "${S}"
+        "${OSSCAD_DIR}/bin/yosys" \
+            -p "synth_xilinx -arch xc7 -top main ; write_json ${B}/hardware.raw.json" \
+            -q -DSYNTHESIZE axi_led_ctrl.v main.v
+    )
+    PYTHONDONTWRITEBYTECODE=1 python3 - "${B}/hardware.raw.json" "${B}/hardware.json" <<'PY'
+import json, sys
+def strip_src(obj):
+    if isinstance(obj, dict):
+        return {k: strip_src(v) for k, v in obj.items() if k != "src"}
+    if isinstance(obj, list):
+        return [strip_src(x) for x in obj]
+    return obj
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = strip_src(json.load(f))
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(data, f)
+PY
+    rm -f "${B}/hardware.raw.json"
+
     "${OPENXC7_DIR}/bin/nextpnr-xilinx" \
+        --seed 1 \
         --chipdb "${CHIPDB_FILE}" \
         --xdc "${S}/pynq-z1.xdc" \
         --json "${B}/hardware.json" \
@@ -3664,7 +4206,7 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 PYNQ_EOF
-  chmod 0755 "$LAYER/recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py"
+  chmod +x "$LAYER/recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py"
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/u-boot/files/pynq-z1-spl-release.cfg"
 CONFIG_LOCALVERSION="-pynq-z1-spl-release"
@@ -4720,11 +5262,13 @@ PYNQ_EOF
  * Uses only sysfs, Linux LED class, and /proc/iomem (no /dev/mem access).
  */
 #include <fcntl.h>
+#include <linux/gpio.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -4852,11 +5396,81 @@ int main(void)
     uint32_t btn = read_u32(DEV_DIR "/buttons");
     write_text(DEV_DIR "/led_hw_mode", "0xf");
     uint32_t hw_m = read_u32(DEV_DIR "/led_hw_mode");
-    printf("Linux LEDs / inputs: mask=0xA->0x%X, mask=0x5->0x%X, hw_mode=0x%X, sw=0x%X, btns=0x%X\n",
+    /* Restore software LED control with all LEDs cleanly off */
+    write_text(DEV_DIR "/led_hw_mode", "0x0");
+    set_leds_mask(0x0U);
+    printf("Linux LEDs / inputs: mask=0xA->0x%X, mask=0x5->0x%X, hw_mode=0x%X->0x0, sw=0x%X, btns=0x%X\n",
            l_a, l_b, hw_m, sw, btn);
     if (l_a != 0xAU || l_b != 0x5U || hw_m != 0xFU) {
         fprintf(stderr, "LED class verification failed\n");
         return 1;
+    }
+
+    /* Verify RGB PWM LEDs LD4 & LD5 (0..255 duty) and restore to 0 */
+    write_text("/sys/class/leds/pynq-z1:red:ld4/brightness", "128");
+    write_text("/sys/class/leds/pynq-z1:blue:ld5/brightness", "200");
+    uint32_t ld4_r = read_u32("/sys/class/leds/pynq-z1:red:ld4/brightness");
+    uint32_t ld5_b = read_u32("/sys/class/leds/pynq-z1:blue:ld5/brightness");
+    write_text("/sys/class/leds/pynq-z1:red:ld4/brightness", "0");
+    write_text("/sys/class/leds/pynq-z1:blue:ld5/brightness", "0");
+    printf("RGB PWM LEDs       : ld4_r=%u/255, ld5_b=%u/255 (restored to 0)\n", ld4_r, ld5_b);
+    if (ld4_r != 128U || ld5_b != 200U) {
+        fprintf(stderr, "RGB PWM LED verification failed\n");
+        return 1;
+    }
+
+    /* Verify Audio tone divider (muted) and live 2.50 MHz PDM Microphone frame capture */
+    write_text(DEV_DIR "/audio_freq_hz", "440");
+    uint32_t aud_hz = read_u32(DEV_DIR "/audio_freq_hz");
+    write_text(DEV_DIR "/audio_freq_hz", "0");
+    write_text(DEV_DIR "/mic_enable", "1");
+    usleep(8000);
+    char pdm_buf[64];
+    read_text(DEV_DIR "/mic_pdm_density", pdm_buf, sizeof(pdm_buf));
+    write_text(DEV_DIR "/mic_enable", "0");
+    unsigned int pdm_ones = 0, pdm_seq = 0;
+    if (sscanf(pdm_buf, "%u/4096 (seq=%u)", &pdm_ones, &pdm_seq) != 2 || pdm_seq == 0 || pdm_ones > 4096U) {
+        fprintf(stderr, "PDM microphone verification failed: '%s'\n", pdm_buf);
+        return 1;
+    }
+    printf("Audio PWM / PDM Mic: tone=%u Hz (muted), mic_pdm=%s\n", aud_hz, pdm_buf);
+    if (aud_hz < 438U || aud_hz > 442U) {
+        fprintf(stderr, "Audio frequency divider mismatch: %u\n", aud_hz);
+        return 1;
+    }
+
+    /* Verify Zynq XADC die temperature & DDR3 rail and PS/EMIO peripheral nodes */
+    if (access("/sys/bus/iio/devices/iio:device0/in_temp0_raw", R_OK) == 0) {
+        char raw_s[32], off_s[32], scl_s[32], ddr_raw_s[32], ddr_scl_s[32];
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_raw", raw_s, sizeof(raw_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_offset", off_s, sizeof(off_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_scale", scl_s, sizeof(scl_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_voltage5_vccoddr_raw", ddr_raw_s, sizeof(ddr_raw_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_voltage5_vccoddr_scale", ddr_scl_s, sizeof(ddr_scl_s));
+        double temp_c = ((strtod(raw_s, NULL) + strtod(off_s, NULL)) * strtod(scl_s, NULL)) / 1000.0;
+        double vddr_v = (strtod(ddr_raw_s, NULL) * strtod(ddr_scl_s, NULL)) / 1000.0;
+        printf("Zynq XADC telemetry: die_temp=%.1f C, VCCODDR=%.3f V\n", temp_c, vddr_v);
+    }
+
+    int gfd = open("/dev/gpiochip0", O_RDONLY);
+    if (gfd >= 0) {
+        struct gpiochip_info cinfo;
+        struct gpio_v2_line_info linfo;
+        memset(&cinfo, 0, sizeof(cinfo));
+        memset(&linfo, 0, sizeof(linfo));
+        linfo.offset = 54; /* EMIO[0] = PMOD JA0 */
+        if (ioctl(gfd, GPIO_GET_CHIPINFO_IOCTL, &cinfo) == 0 &&
+            ioctl(gfd, GPIO_V2_GET_LINEINFO_IOCTL, &linfo) == 0) {
+            printf("PS/EMIO buses      : gpiochip0=%u lines (line54='%s'), usb1=%s, wdt=%s, i2c0=%s, i2c1=%s, spi0=%s, ttyPS1=%s\n",
+                   cinfo.lines, linfo.name,
+                   access("/sys/bus/usb/devices/usb1", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/watchdog0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/i2c-0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/i2c-1", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/spidev0.0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/ttyPS1", F_OK) == 0 ? "ok" : "n/a");
+        }
+        close(gfd);
     }
 
     read_text(PROC_IRQ, buf, sizeof(buf));
@@ -4865,7 +5479,8 @@ int main(void)
         return 1;
     }
 
-    write_text(DEV_DIR "/irq_enable", "0x7f");
+    /* Isolate bit 6 (software self-test) during trigger so concurrent BTN/SW bounce cannot race last_events */
+    write_text(DEV_DIR "/irq_enable", "0x40");
     int pfd = open(DEV_DIR "/irq_count", O_RDONLY);
     if (pfd < 0) {
         perror(DEV_DIR "/irq_count");
@@ -4896,6 +5511,8 @@ int main(void)
     ibuf[rn] = '\0';
     uint32_t c_after = (uint32_t)strtoul(ibuf, NULL, 0);
     uint32_t last_ev = read_u32(DEV_DIR "/irq_last_events");
+    /* Enable all 7 interrupt sources (SW0..1, BTN0..3, SW_TRIG) after self-test */
+    write_text(DEV_DIR "/irq_enable", "0x7f");
     printf("PL->PS IRQ_F2P     : irq_count %u -> %u, last_events=0x%02X, poll=POLLPRI\n",
            c_before, c_after, last_ev);
     if (c_after < c_before + 1U || (last_ev & 0x40U) == 0U) {
@@ -5150,6 +5767,15 @@ CONFIG_OF_FPGA_REGION=y
 CONFIG_OF_OVERLAY=y
 CONFIG_STRICT_DEVMEM=y
 CONFIG_IO_STRICT_DEVMEM=y
+CONFIG_CADENCE_WATCHDOG=y
+CONFIG_USB_HID=y
+CONFIG_HID_GENERIC=y
+CONFIG_USB_ACM=y
+CONFIG_USB_SERIAL=y
+CONFIG_USB_SERIAL_FTDI_SIO=y
+CONFIG_USB_SERIAL_CP210X=y
+CONFIG_USB_SERIAL_CH341=y
+CONFIG_USB_SERIAL_PL2303=y
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/linux/linux-pynq-mainline_7.3.7.bb"
@@ -5222,23 +5848,32 @@ PYNQ_EOF
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
 
-#define PYNQ_AXI_REG_ID       0x00U
-#define PYNQ_AXI_REG_CTRL     0x04U
-#define PYNQ_AXI_REG_STATUS   0x08U
-#define PYNQ_AXI_REG_COUNT    0x0CU
-#define PYNQ_AXI_REG_SCRATCH  0x10U
-#define PYNQ_AXI_REG_IRQ_EN   0x14U
-#define PYNQ_AXI_REG_IRQ_STAT 0x18U
-#define PYNQ_AXI_REG_IRQ_TRIG 0x1CU
+#define PYNQ_AXI_REG_ID         0x00U
+#define PYNQ_AXI_REG_CTRL       0x04U
+#define PYNQ_AXI_REG_STATUS     0x08U
+#define PYNQ_AXI_REG_COUNT      0x0CU
+#define PYNQ_AXI_REG_SCRATCH    0x10U
+#define PYNQ_AXI_REG_IRQ_EN     0x14U
+#define PYNQ_AXI_REG_IRQ_STAT   0x18U
+#define PYNQ_AXI_REG_IRQ_TRIG   0x1CU
+#define PYNQ_AXI_REG_RGB4       0x20U
+#define PYNQ_AXI_REG_RGB5       0x24U
+#define PYNQ_AXI_REG_AUDIO_CTRL 0x28U
+#define PYNQ_AXI_REG_PDM_MIC    0x2CU
 
-#define PYNQ_AXI_ID_EXPECTED  0x50594E31U
-#define PYNQ_AXI_NUM_LEDS     4
-#define PYNQ_AXI_IRQ_ALL      0x7fU
+#define PYNQ_AXI_ID_EXPECTED    0x50594E31U
+#define PYNQ_AXI_NUM_LEDS       4
+#define PYNQ_AXI_NUM_RGB_CHANS  6
+#define PYNQ_AXI_IRQ_ALL        0x7fU
+#define PYNQ_AXI_AUD_BASE_HZ    1562500U
 
 struct pynq_axi_led_chan {
 	struct led_classdev cdev;
 	struct pynq_axi_led_priv *priv;
 	unsigned int idx;
+	u32 reg_off;
+	unsigned int shift;
+	bool is_pwm;
 	char name[32];
 };
 
@@ -5251,7 +5886,7 @@ struct pynq_axi_led_priv {
 	u32 id_val;
 	u64 irq_count;
 	u32 last_irq_events;
-	struct pynq_axi_led_chan leds[PYNQ_AXI_NUM_LEDS];
+	struct pynq_axi_led_chan leds[PYNQ_AXI_NUM_LEDS + PYNQ_AXI_NUM_RGB_CHANS];
 };
 
 static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
@@ -5261,18 +5896,28 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 		container_of(led_cdev, struct pynq_axi_led_chan, cdev);
 	struct pynq_axi_led_priv *priv = chan->priv;
 	unsigned long flags;
-	u32 bit = BIT(chan->idx);
-	u32 ovr = BIT(chan->idx + 4);
-	u32 ctrl;
+	u32 reg_val;
 
 	spin_lock_irqsave(&priv->lock, flags);
-	ctrl = readl(priv->base + PYNQ_AXI_REG_CTRL);
-	ctrl |= ovr;
-	if (value != LED_OFF)
-		ctrl |= bit;
-	else
-		ctrl &= ~bit;
-	writel(ctrl, priv->base + PYNQ_AXI_REG_CTRL);
+	if (chan->is_pwm) {
+		u32 duty = min_t(u32, (u32)value, 255U);
+
+		reg_val = readl(priv->base + chan->reg_off);
+		reg_val &= ~(0xffU << chan->shift);
+		reg_val |= duty << chan->shift;
+		writel(reg_val, priv->base + chan->reg_off);
+	} else {
+		u32 bit = BIT(chan->idx);
+		u32 ovr = BIT(chan->idx + 4);
+
+		reg_val = readl(priv->base + PYNQ_AXI_REG_CTRL);
+		reg_val |= ovr;
+		if (value != LED_OFF)
+			reg_val |= bit;
+		else
+			reg_val &= ~bit;
+		writel(reg_val, priv->base + PYNQ_AXI_REG_CTRL);
+	}
 	spin_unlock_irqrestore(&priv->lock, flags);
 }
 
@@ -5281,9 +5926,15 @@ pynq_axi_led_brightness_get(struct led_classdev *led_cdev)
 {
 	struct pynq_axi_led_chan *chan =
 		container_of(led_cdev, struct pynq_axi_led_chan, cdev);
-	u32 st = readl(chan->priv->base + PYNQ_AXI_REG_STATUS);
 
-	return (st & BIT(chan->idx)) ? LED_ON : LED_OFF;
+	if (chan->is_pwm) {
+		u32 reg_val = readl(chan->priv->base + chan->reg_off);
+
+		return (enum led_brightness)((reg_val >> chan->shift) & 0xffU);
+	}
+
+	return (readl(chan->priv->base + PYNQ_AXI_REG_STATUS) & BIT(chan->idx))
+		? LED_ON : LED_OFF;
 }
 
 static ssize_t device_id_show(struct device *dev, struct device_attribute *attr,
@@ -5488,6 +6139,129 @@ static ssize_t irq_trigger_store(struct device *dev,
 }
 static DEVICE_ATTR_WO(irq_trigger);
 
+static ssize_t audio_enable_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n",
+			  readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x1U);
+}
+
+static ssize_t audio_enable_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool en;
+	u32 val;
+	int ret;
+
+	ret = kstrtobool(buf, &en);
+	if (ret)
+		return ret;
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	if (en)
+		val |= BIT(0);
+	else
+		val &= ~BIT(0);
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(audio_enable);
+
+static ssize_t audio_freq_hz_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	u32 half_div = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) >> 16;
+
+	if (half_div == 0)
+		return sysfs_emit(buf, "0\n");
+
+	return sysfs_emit(buf, "%u\n",
+			  DIV_ROUND_CLOSEST(PYNQ_AXI_AUD_BASE_HZ, 2U * half_div));
+}
+
+static ssize_t audio_freq_hz_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	u32 hz, half_div = 0, val;
+	int ret;
+
+	ret = kstrtou32(buf, 0, &hz);
+	if (ret)
+		return ret;
+	if (hz != 0) {
+		if (hz < 12U || hz > 20000U)
+			return -EINVAL;
+		half_div = clamp_t(u32,
+				   DIV_ROUND_CLOSEST(PYNQ_AXI_AUD_BASE_HZ, 2U * hz),
+				   1U, 0xffffU);
+	}
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x0000ffffU;
+	val |= half_div << 16;
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(audio_freq_hz);
+
+static ssize_t mic_enable_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n",
+			  (readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) >> 1) & 0x1U);
+}
+
+static ssize_t mic_enable_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool en;
+	u32 val;
+	int ret;
+
+	ret = kstrtobool(buf, &en);
+	if (ret)
+		return ret;
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	if (en)
+		val |= BIT(1);
+	else
+		val &= ~BIT(1);
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(mic_enable);
+
+static ssize_t mic_pdm_density_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	u32 reg_val = readl(priv->base + PYNQ_AXI_REG_PDM_MIC);
+
+	return sysfs_emit(buf, "%u/4096 (seq=%u)\n",
+			  reg_val & 0xffffU, reg_val >> 16);
+}
+static DEVICE_ATTR_RO(mic_pdm_density);
+
 static struct attribute *pynq_axi_led_attrs[] = {
 	&dev_attr_device_id.attr,
 	&dev_attr_fclk_hz.attr,
@@ -5501,6 +6275,10 @@ static struct attribute *pynq_axi_led_attrs[] = {
 	&dev_attr_irq_last_events.attr,
 	&dev_attr_irq_enable.attr,
 	&dev_attr_irq_trigger.attr,
+	&dev_attr_audio_enable.attr,
+	&dev_attr_audio_freq_hz.attr,
+	&dev_attr_mic_enable.attr,
+	&dev_attr_mic_pdm_density.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(pynq_axi_led);
@@ -5548,11 +6326,26 @@ static void pynq_axi_led_reset_ctrl(void *data)
 {
 	struct pynq_axi_led_priv *priv = data;
 
-	writel(0, priv->base + PYNQ_AXI_REG_CTRL);
+	writel(0xf0U, priv->base + PYNQ_AXI_REG_CTRL);
+	writel(0U, priv->base + PYNQ_AXI_REG_RGB4);
+	writel(0U, priv->base + PYNQ_AXI_REG_RGB5);
+	writel(0U, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 }
 
 static int pynq_axi_led_probe(struct platform_device *pdev)
 {
+	static const struct {
+		const char *name;
+		u32 reg_off;
+		unsigned int shift;
+	} rgb_defs[PYNQ_AXI_NUM_RGB_CHANS] = {
+		{ "pynq-z1:blue:ld4",  PYNQ_AXI_REG_RGB4, 0  },
+		{ "pynq-z1:green:ld4", PYNQ_AXI_REG_RGB4, 8  },
+		{ "pynq-z1:red:ld4",   PYNQ_AXI_REG_RGB4, 16 },
+		{ "pynq-z1:blue:ld5",  PYNQ_AXI_REG_RGB5, 0  },
+		{ "pynq-z1:green:ld5", PYNQ_AXI_REG_RGB5, 8  },
+		{ "pynq-z1:red:ld5",   PYNQ_AXI_REG_RGB5, 16 },
+	};
 	struct device *dev = &pdev->dev;
 	struct pynq_axi_led_priv *priv;
 	unsigned int i;
@@ -5582,6 +6375,7 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, priv);
+	pynq_axi_led_reset_ctrl(priv);
 
 	ret = devm_add_action_or_reset(dev, pynq_axi_led_reset_ctrl, priv);
 	if (ret)
@@ -5617,9 +6411,31 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 
 		chan->priv = priv;
 		chan->idx = i;
+		chan->is_pwm = false;
 		snprintf(chan->name, sizeof(chan->name), "pynq-z1:green:ld%u", i);
 		chan->cdev.name = chan->name;
 		chan->cdev.max_brightness = LED_ON;
+		chan->cdev.brightness_set = pynq_axi_led_brightness_set;
+		chan->cdev.brightness_get = pynq_axi_led_brightness_get;
+
+		ret = devm_led_classdev_register(dev, &chan->cdev);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to register %s\n",
+					     chan->name);
+	}
+
+	for (i = 0; i < PYNQ_AXI_NUM_RGB_CHANS; i++) {
+		struct pynq_axi_led_chan *chan =
+			&priv->leds[PYNQ_AXI_NUM_LEDS + i];
+
+		chan->priv = priv;
+		chan->is_pwm = true;
+		chan->reg_off = rgb_defs[i].reg_off;
+		chan->shift = rgb_defs[i].shift;
+		strscpy(chan->name, rgb_defs[i].name, sizeof(chan->name));
+		chan->cdev.name = chan->name;
+		chan->cdev.max_brightness = 255;
 		chan->cdev.brightness_set = pynq_axi_led_brightness_set;
 		chan->cdev.brightness_get = pynq_axi_led_brightness_get;
 

@@ -42,7 +42,7 @@ def main() -> int:
         raise ValueError(f"Payload length {len(raw)} is not 32-bit word aligned")
 
     raw_sha = hashlib.sha256(raw).hexdigest()
-    if raw_sha != exp_raw:
+    if exp_raw != "auto" and raw_sha != exp_raw:
         raise ValueError(f"Raw payload SHA-256 mismatch: {raw_sha} != {exp_raw}")
 
     swapped = bytearray(len(raw))
@@ -55,11 +55,12 @@ def main() -> int:
         raise ValueError("Swapped sync word 66 55 99 aa not found in header window")
 
     bin_sha = hashlib.sha256(swapped).hexdigest()
-    if bin_sha != exp_bin:
+    if exp_bin != "auto" and bin_sha != exp_bin:
         raise ValueError(f"Swapped .bin SHA-256 mismatch: {bin_sha} != {exp_bin}")
 
     with open(out_bin, "wb") as f:
         f.write(swapped)
+    print(f"RAW_SHA256={raw_sha} BIN_SHA256={bin_sha}")
     return 0
 
 

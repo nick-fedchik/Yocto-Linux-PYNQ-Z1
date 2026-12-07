@@ -40,12 +40,12 @@ timeline
 | Component | Current state | Next result |
 |---|---|---|
 | BootROM | Factory mask ROM inside Zynq-7000 | Treat as an immutable hardware prerequisite |
-| First stage and U-Boot | Custom SPL and U-Boot 2026.01 passed cold boot, Verified Boot, and A/B fallback on pynq2; open `gen_ps7_init_pynq_z1.py` generator from UG585 equations (684 of 684 ops match) verified in QEMU | Cold boot of newly generated `BOOT.BIN` once pynq2 is powered on |
+| First stage and U-Boot | Custom SPL and U-Boot 2026.01 passed cold boot on pynq1 and pynq2, plus Verified Boot and A/B fallback on pynq2; open `gen_ps7_init_pynq_z1.py` generator from UG585 equations (684 of 684 ops match) runs on both boards | Ongoing maintenance in current layer |
 | Boot script | Bench `boot.cmd` loads `uEnv.txt`, `fpga.bit`, and the PL FIT config; release profiles omit external scripts in favor of a compiled-in command enforcing RSA-2048 signatures and A/B slot selection | Maintain in current distribution layer |
-| Kernel | Linux 7.3.7 built from source with built-in Zynq FPGA manager and strict `/dev/mem` protection, validated on pynq2 | Ongoing maintenance of the 7.3.y configuration |
-| Device tree | Custom source DTS files (including A/B slot trees with `rootdelay=2 panic=5`), U-Boot DTB, and two `.dtbo` overlays with SPI 29 interrupts; per-board MAC via `uEnv.txt` | Extend DT overlays for future PL blocks |
+| Kernel | Linux 7.3.7 built from source with Zynq FPGA manager, USB 2.0 Host, Watchdog, XADC, and strict `/dev/mem` protection, validated on pynq1 and pynq2 | Ongoing maintenance of the 7.3.y configuration |
+| Device tree | Custom source DTS files (including A/B slot trees with `rootdelay=2 panic=5`), U-Boot DTB, PS/EMIO buses, and two `.dtbo` overlays with SPI 29 interrupts; per-board MAC via `uEnv.txt` | Extend DT overlays for future PL blocks |
 | Rootfs and WIC | Standalone **pynq-z1-mainline** 1.0 distro; cold no-sstate offline build (5,297 tasks) matched byte-for-byte across all three `.wic` images | Second-machine bit-for-bit verification; flash `ab-release-image` with operator key to SD |
-| Programmable logic | Offline OpenXC7 RTL synthesis in BitBake, AXI3 slave with contact debouncing and hardware interrupt (123.55 MHz routed Fmax), and threaded ISR in `pynq-axi-led.ko` | Verify live physical button and switch interrupts once pynq2 is powered on |
+| Programmable logic | Offline OpenXC7 RTL synthesis across 82 pins in BitBake (107.00 MHz routed Fmax), AXI3 slave with 10 LED/RGB PWM channels, audio/PDM, 52 EMIO lines, and threaded ISR in `pynq-axi-led.ko` | Verified live on boards pynq1 and pynq2 |
 
 Initial experimental images remain preserved as bench reference artifacts; the
 passwordless bench profile is strictly restricted to an isolated lab network.
@@ -761,10 +761,11 @@ explicitly instantiate PS7.
 
 The second project `fpga/pynq-z1-axi-led` and BitBake recipe
 `pynq-z1-axi-led-fpga` instantiate PS7 with all 325 inputs bound, run on FCLK0
-(100 MHz, routed Fmax 123.55 MHz), and implement a 4 KiB AXI3 slave at
-`0x40000000..0x40000FFF` supporting burst transactions, byte strobes, 1 ms
-switch/button debouncers, and Write-1-to-Clear interrupts on IRQ_F2P[0] (GIC
-SPI 29).
+(100 MHz, routed Fmax 107.00 MHz across 82 package pins), and implement a 4 KiB
+AXI3 slave at `0x40000000..0x40000FFF` supporting burst transactions, byte
+strobes, RGB PWM LEDs, PWM audio and PDM microphone capture, 1 ms switch/button
+debouncers, Write-1-to-Clear interrupts on IRQ_F2P[0] (GIC SPI 29), and 52 EMIO
+lines.
 
 Raw `/dev/mem` access was replaced by clean kernel and Device Tree integration:
 - `pynq-z1-linux-dtb` compiles two `.dtbo` overlays for runtime Linux loading

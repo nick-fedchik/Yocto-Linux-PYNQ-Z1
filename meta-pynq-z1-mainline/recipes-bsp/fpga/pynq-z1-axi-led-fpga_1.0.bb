@@ -31,8 +31,8 @@ SOURCE_DATE_EPOCH = "${SOURCE_DATE_EPOCH_FALLBACK}"
 inherit deploy
 
 PYNQ_AXI_LED_CHIPDB_SHA256 = "36fdf6659c87fa0e5958e1f417181fc3658440d51fd60f4b43b094a86c0b9492"
-PYNQ_AXI_LED_RAW_SHA256 = "e85819ff5e43f06e07d8c520cd81788a0d490570e41da97508c391fb68f2b757"
-PYNQ_AXI_LED_BIN_SHA256 = "cc840c36764d3262a927ef3f6fcfe91ae881e67212e87972d2ab83ab890e037f"
+PYNQ_AXI_LED_RAW_SHA256 = "eba75a0157a66a9910c8370927650d7644b39163fa75f43a66aadfd124c5d2f3"
+PYNQ_AXI_LED_BIN_SHA256 = "2c0bf2017e9a30b2759c961863caf1a9ffc3c1062459ddbf8fd01bf5befa4457"
 
 do_compile[dirs] = "${B}"
 do_compile() {
@@ -49,10 +49,29 @@ do_compile() {
         "${S}/axi_led_ctrl.v" "${S}/axi_led_ctrl_tb.v"
     "${OSSCAD_DIR}/bin/vvp" "${B}/axi_led_ctrl_tb.out"
 
-    "${OSSCAD_DIR}/bin/yosys" \
-        -p "synth_xilinx -arch xc7 -top main ; write_json ${B}/hardware.json" \
-        -q -DSYNTHESIZE "${S}/axi_led_ctrl.v" "${S}/main.v"
+    (
+        cd "${S}"
+        "${OSSCAD_DIR}/bin/yosys" \
+            -p "synth_xilinx -arch xc7 -top main ; write_json ${B}/hardware.raw.json" \
+            -q -DSYNTHESIZE axi_led_ctrl.v main.v
+    )
+    PYTHONDONTWRITEBYTECODE=1 python3 - "${B}/hardware.raw.json" "${B}/hardware.json" <<'PY'
+import json, sys
+def strip_src(obj):
+    if isinstance(obj, dict):
+        return {k: strip_src(v) for k, v in obj.items() if k != "src"}
+    if isinstance(obj, list):
+        return [strip_src(x) for x in obj]
+    return obj
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = strip_src(json.load(f))
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(data, f)
+PY
+    rm -f "${B}/hardware.raw.json"
+
     "${OPENXC7_DIR}/bin/nextpnr-xilinx" \
+        --seed 1 \
         --chipdb "${CHIPDB_FILE}" \
         --xdc "${S}/pynq-z1.xdc" \
         --json "${B}/hardware.json" \

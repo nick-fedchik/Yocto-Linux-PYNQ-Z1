@@ -41,12 +41,18 @@ module axi_led_ctrl_tb;
     reg  [1:0]  sw = 2'b10;
     reg  [3:0]  btns = 4'b0101;
     wire [3:0]  leds;
+    wire [5:0]  rgb_leds;
+    wire        aud_pwm;
+    wire        aud_sd;
+    wire        m_clk;
+    reg         m_data = 1'b1;
     wire        irq;
 
     axi_led_ctrl #(
         .ID_WIDTH(12),
         .BLINK_BIT(2),
-        .DEBOUNCE_CYCLES(4)
+        .DEBOUNCE_CYCLES(4),
+        .PDM_WINDOW_BITS(8)
     ) dut (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -80,6 +86,11 @@ module axi_led_ctrl_tb;
         .sw(sw),
         .btns(btns),
         .leds(leds),
+        .rgb_leds(rgb_leds),
+        .aud_pwm(aud_pwm),
+        .aud_sd(aud_sd),
+        .m_clk(m_clk),
+        .m_data(m_data),
         .irq(irq)
     );
 
@@ -162,7 +173,9 @@ module axi_led_ctrl_tb;
         aresetn <= 1'b1;
         repeat (3) @(posedge aclk);
 
-        // 1. Check ID_REG == "PYN1"
+        // 1. Check ID_REG == "PYN1" and default LEDs OFF (CTRL_REG == 0xF0)
+        if (leds !== 4'b0000 || rgb_leds !== 6'b000000 || aud_sd !== 1'b0 || m_clk !== 1'b0)
+            $fatal(1, "Peripherals not idle-off after reset: leds=%b rgb=%b", leds, rgb_leds);
         axi_read_single(12'h1A3, 32'h4000_0000, val);
         if (val !== 32'h5059_4E31) $fatal(1, "ID_REG mismatch: %h", val);
 
@@ -330,7 +343,56 @@ module axi_led_ctrl_tb;
         axi_read_single(12'hA09, 32'h4000_0018, val);
         if (val !== 32'h0000_0000) $fatal(1, "Expected IRQ_STAT=0 after W1C, got %h", val);
 
-        $display("PASS: axi_led_ctrl AXI3 + debounce + IRQ_F2P W1C/trigger verified");
+        // 9. Test RGB4/RGB5 8-bit PWM registers (0x20, 0x24): full, zero, and 50% (128/256) duty
+        axi_write_single(12'hB01, 32'h4000_0020, 32'h00FF_00FF, 4'h7, 2'd0);
+        axi_write_single(12'hB02, 32'h4000_0024, 32'h0000_FF00, 4'h7, 2'd0);
+        #1;
+        if (rgb_leds !== 6'b010_101)
+            $fatal(1, "Expected rgb_leds=010_101 at full/zero duty, got %b", rgb_leds);
+
+        axi_write_single(12'hB03, 32'h4000_0020, 32'h0000_0080, 4'h7, 2'd0);
+        begin : pwm_mid_check
+            integer k, hi_cnt;
+            hi_cnt = 0;
+            for (k = 0; k < 4096; k = k + 1) begin
+                @(posedge aclk);
+                if (rgb_leds[0] === 1'b1) hi_cnt = hi_cnt + 1;
+            end
+            if (hi_cnt != 2048)
+                $fatal(1, "Expected 2048/4096 high cycles at duty=128, got %0d", hi_cnt);
+        end
+
+        // 10. Test Audio tone generator (0x28: aud_en=1, mic_en=1, aud_half_div=1) & PDM Mic (0x2C)
+        axi_write_single(12'hC01, 32'h4000_0028, 32'h0001_0003, 4'hF, 2'd0);
+        begin : aud_pdm_check
+            integer k, saw_hi, saw_lo;
+            saw_hi = 0;
+            saw_lo = 0;
+            for (k = 0; k < 400; k = k + 1) begin
+                @(posedge aclk);
+                if (aud_pwm === 1'b1) saw_hi = 1;
+                if (aud_pwm === 1'b0) saw_lo = 1;
+            end
+            if (aud_sd !== 1'b1 || !saw_hi || !saw_lo)
+                $fatal(1, "Audio check failed: aud_sd=%b saw_hi=%0d saw_lo=%0d", aud_sd, saw_hi, saw_lo);
+        end
+        axi_read_single(12'hC02, 32'h4000_002C, val);
+        if (val[31:16] == 16'd0 || val[15:0] != 16'd8)
+            $fatal(1, "PDM_MIC_REG unexpected all-ones value (expected seq>=1, ones=8): %h", val);
+
+        // Toggle m_data on every m_clk negedge -> expect 4/8 (50% density)
+        begin : pdm_toggle_check
+            integer edges;
+            for (edges = 0; edges < 20; edges = edges + 1) begin
+                @(negedge m_clk);
+                m_data <= ~m_data;
+            end
+        end
+        axi_read_single(12'hC03, 32'h4000_002C, val);
+        if (val[15:0] != 16'd4)
+            $fatal(1, "PDM_MIC_REG unexpected 50%% toggle density (expected 4/8): %h", val);
+
+        $display("PASS: axi_led_ctrl AXI3 + RGB PWM + Audio/PDM + debounce + IRQ_F2P verified");
         $finish;
     end
 endmodule

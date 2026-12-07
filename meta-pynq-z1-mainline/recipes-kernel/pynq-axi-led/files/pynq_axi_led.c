@@ -15,23 +15,32 @@
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
 
-#define PYNQ_AXI_REG_ID       0x00U
-#define PYNQ_AXI_REG_CTRL     0x04U
-#define PYNQ_AXI_REG_STATUS   0x08U
-#define PYNQ_AXI_REG_COUNT    0x0CU
-#define PYNQ_AXI_REG_SCRATCH  0x10U
-#define PYNQ_AXI_REG_IRQ_EN   0x14U
-#define PYNQ_AXI_REG_IRQ_STAT 0x18U
-#define PYNQ_AXI_REG_IRQ_TRIG 0x1CU
+#define PYNQ_AXI_REG_ID         0x00U
+#define PYNQ_AXI_REG_CTRL       0x04U
+#define PYNQ_AXI_REG_STATUS     0x08U
+#define PYNQ_AXI_REG_COUNT      0x0CU
+#define PYNQ_AXI_REG_SCRATCH    0x10U
+#define PYNQ_AXI_REG_IRQ_EN     0x14U
+#define PYNQ_AXI_REG_IRQ_STAT   0x18U
+#define PYNQ_AXI_REG_IRQ_TRIG   0x1CU
+#define PYNQ_AXI_REG_RGB4       0x20U
+#define PYNQ_AXI_REG_RGB5       0x24U
+#define PYNQ_AXI_REG_AUDIO_CTRL 0x28U
+#define PYNQ_AXI_REG_PDM_MIC    0x2CU
 
-#define PYNQ_AXI_ID_EXPECTED  0x50594E31U
-#define PYNQ_AXI_NUM_LEDS     4
-#define PYNQ_AXI_IRQ_ALL      0x7fU
+#define PYNQ_AXI_ID_EXPECTED    0x50594E31U
+#define PYNQ_AXI_NUM_LEDS       4
+#define PYNQ_AXI_NUM_RGB_CHANS  6
+#define PYNQ_AXI_IRQ_ALL        0x7fU
+#define PYNQ_AXI_AUD_BASE_HZ    1562500U
 
 struct pynq_axi_led_chan {
 	struct led_classdev cdev;
 	struct pynq_axi_led_priv *priv;
 	unsigned int idx;
+	u32 reg_off;
+	unsigned int shift;
+	bool is_pwm;
 	char name[32];
 };
 
@@ -44,7 +53,7 @@ struct pynq_axi_led_priv {
 	u32 id_val;
 	u64 irq_count;
 	u32 last_irq_events;
-	struct pynq_axi_led_chan leds[PYNQ_AXI_NUM_LEDS];
+	struct pynq_axi_led_chan leds[PYNQ_AXI_NUM_LEDS + PYNQ_AXI_NUM_RGB_CHANS];
 };
 
 static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
@@ -54,18 +63,28 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 		container_of(led_cdev, struct pynq_axi_led_chan, cdev);
 	struct pynq_axi_led_priv *priv = chan->priv;
 	unsigned long flags;
-	u32 bit = BIT(chan->idx);
-	u32 ovr = BIT(chan->idx + 4);
-	u32 ctrl;
+	u32 reg_val;
 
 	spin_lock_irqsave(&priv->lock, flags);
-	ctrl = readl(priv->base + PYNQ_AXI_REG_CTRL);
-	ctrl |= ovr;
-	if (value != LED_OFF)
-		ctrl |= bit;
-	else
-		ctrl &= ~bit;
-	writel(ctrl, priv->base + PYNQ_AXI_REG_CTRL);
+	if (chan->is_pwm) {
+		u32 duty = min_t(u32, (u32)value, 255U);
+
+		reg_val = readl(priv->base + chan->reg_off);
+		reg_val &= ~(0xffU << chan->shift);
+		reg_val |= duty << chan->shift;
+		writel(reg_val, priv->base + chan->reg_off);
+	} else {
+		u32 bit = BIT(chan->idx);
+		u32 ovr = BIT(chan->idx + 4);
+
+		reg_val = readl(priv->base + PYNQ_AXI_REG_CTRL);
+		reg_val |= ovr;
+		if (value != LED_OFF)
+			reg_val |= bit;
+		else
+			reg_val &= ~bit;
+		writel(reg_val, priv->base + PYNQ_AXI_REG_CTRL);
+	}
 	spin_unlock_irqrestore(&priv->lock, flags);
 }
 
@@ -74,9 +93,15 @@ pynq_axi_led_brightness_get(struct led_classdev *led_cdev)
 {
 	struct pynq_axi_led_chan *chan =
 		container_of(led_cdev, struct pynq_axi_led_chan, cdev);
-	u32 st = readl(chan->priv->base + PYNQ_AXI_REG_STATUS);
 
-	return (st & BIT(chan->idx)) ? LED_ON : LED_OFF;
+	if (chan->is_pwm) {
+		u32 reg_val = readl(chan->priv->base + chan->reg_off);
+
+		return (enum led_brightness)((reg_val >> chan->shift) & 0xffU);
+	}
+
+	return (readl(chan->priv->base + PYNQ_AXI_REG_STATUS) & BIT(chan->idx))
+		? LED_ON : LED_OFF;
 }
 
 static ssize_t device_id_show(struct device *dev, struct device_attribute *attr,
@@ -281,6 +306,129 @@ static ssize_t irq_trigger_store(struct device *dev,
 }
 static DEVICE_ATTR_WO(irq_trigger);
 
+static ssize_t audio_enable_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n",
+			  readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x1U);
+}
+
+static ssize_t audio_enable_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool en;
+	u32 val;
+	int ret;
+
+	ret = kstrtobool(buf, &en);
+	if (ret)
+		return ret;
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	if (en)
+		val |= BIT(0);
+	else
+		val &= ~BIT(0);
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(audio_enable);
+
+static ssize_t audio_freq_hz_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	u32 half_div = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) >> 16;
+
+	if (half_div == 0)
+		return sysfs_emit(buf, "0\n");
+
+	return sysfs_emit(buf, "%u\n",
+			  DIV_ROUND_CLOSEST(PYNQ_AXI_AUD_BASE_HZ, 2U * half_div));
+}
+
+static ssize_t audio_freq_hz_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	u32 hz, half_div = 0, val;
+	int ret;
+
+	ret = kstrtou32(buf, 0, &hz);
+	if (ret)
+		return ret;
+	if (hz != 0) {
+		if (hz < 12U || hz > 20000U)
+			return -EINVAL;
+		half_div = clamp_t(u32,
+				   DIV_ROUND_CLOSEST(PYNQ_AXI_AUD_BASE_HZ, 2U * hz),
+				   1U, 0xffffU);
+	}
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x0000ffffU;
+	val |= half_div << 16;
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(audio_freq_hz);
+
+static ssize_t mic_enable_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n",
+			  (readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) >> 1) & 0x1U);
+}
+
+static ssize_t mic_enable_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool en;
+	u32 val;
+	int ret;
+
+	ret = kstrtobool(buf, &en);
+	if (ret)
+		return ret;
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	if (en)
+		val |= BIT(1);
+	else
+		val &= ~BIT(1);
+	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
+	spin_unlock_irqrestore(&priv->lock, flags);
+	return count;
+}
+static DEVICE_ATTR_RW(mic_enable);
+
+static ssize_t mic_pdm_density_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct pynq_axi_led_priv *priv = dev_get_drvdata(dev);
+	u32 reg_val = readl(priv->base + PYNQ_AXI_REG_PDM_MIC);
+
+	return sysfs_emit(buf, "%u/4096 (seq=%u)\n",
+			  reg_val & 0xffffU, reg_val >> 16);
+}
+static DEVICE_ATTR_RO(mic_pdm_density);
+
 static struct attribute *pynq_axi_led_attrs[] = {
 	&dev_attr_device_id.attr,
 	&dev_attr_fclk_hz.attr,
@@ -294,6 +442,10 @@ static struct attribute *pynq_axi_led_attrs[] = {
 	&dev_attr_irq_last_events.attr,
 	&dev_attr_irq_enable.attr,
 	&dev_attr_irq_trigger.attr,
+	&dev_attr_audio_enable.attr,
+	&dev_attr_audio_freq_hz.attr,
+	&dev_attr_mic_enable.attr,
+	&dev_attr_mic_pdm_density.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(pynq_axi_led);
@@ -341,11 +493,26 @@ static void pynq_axi_led_reset_ctrl(void *data)
 {
 	struct pynq_axi_led_priv *priv = data;
 
-	writel(0, priv->base + PYNQ_AXI_REG_CTRL);
+	writel(0xf0U, priv->base + PYNQ_AXI_REG_CTRL);
+	writel(0U, priv->base + PYNQ_AXI_REG_RGB4);
+	writel(0U, priv->base + PYNQ_AXI_REG_RGB5);
+	writel(0U, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 }
 
 static int pynq_axi_led_probe(struct platform_device *pdev)
 {
+	static const struct {
+		const char *name;
+		u32 reg_off;
+		unsigned int shift;
+	} rgb_defs[PYNQ_AXI_NUM_RGB_CHANS] = {
+		{ "pynq-z1:blue:ld4",  PYNQ_AXI_REG_RGB4, 0  },
+		{ "pynq-z1:green:ld4", PYNQ_AXI_REG_RGB4, 8  },
+		{ "pynq-z1:red:ld4",   PYNQ_AXI_REG_RGB4, 16 },
+		{ "pynq-z1:blue:ld5",  PYNQ_AXI_REG_RGB5, 0  },
+		{ "pynq-z1:green:ld5", PYNQ_AXI_REG_RGB5, 8  },
+		{ "pynq-z1:red:ld5",   PYNQ_AXI_REG_RGB5, 16 },
+	};
 	struct device *dev = &pdev->dev;
 	struct pynq_axi_led_priv *priv;
 	unsigned int i;
@@ -375,6 +542,7 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, priv);
+	pynq_axi_led_reset_ctrl(priv);
 
 	ret = devm_add_action_or_reset(dev, pynq_axi_led_reset_ctrl, priv);
 	if (ret)
@@ -410,9 +578,31 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 
 		chan->priv = priv;
 		chan->idx = i;
+		chan->is_pwm = false;
 		snprintf(chan->name, sizeof(chan->name), "pynq-z1:green:ld%u", i);
 		chan->cdev.name = chan->name;
 		chan->cdev.max_brightness = LED_ON;
+		chan->cdev.brightness_set = pynq_axi_led_brightness_set;
+		chan->cdev.brightness_get = pynq_axi_led_brightness_get;
+
+		ret = devm_led_classdev_register(dev, &chan->cdev);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to register %s\n",
+					     chan->name);
+	}
+
+	for (i = 0; i < PYNQ_AXI_NUM_RGB_CHANS; i++) {
+		struct pynq_axi_led_chan *chan =
+			&priv->leds[PYNQ_AXI_NUM_LEDS + i];
+
+		chan->priv = priv;
+		chan->is_pwm = true;
+		chan->reg_off = rgb_defs[i].reg_off;
+		chan->shift = rgb_defs[i].shift;
+		strscpy(chan->name, rgb_defs[i].name, sizeof(chan->name));
+		chan->cdev.name = chan->name;
+		chan->cdev.max_brightness = 255;
 		chan->cdev.brightness_set = pynq_axi_led_brightness_set;
 		chan->cdev.brightness_get = pynq_axi_led_brightness_get;
 

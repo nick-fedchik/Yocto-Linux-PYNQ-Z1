@@ -96,6 +96,17 @@ profiles:
 | `pynq-z1-release-image` | Single-slot hardened release profile | Locked release U-Boot without boot scripts + RSA-2048 signed FIT | Locked passwords, SSH key-only operator, scoped `sudo`, `memtester` |
 | `pynq-z1-ab-release-image` | Primary dual-slot hardened profile with atomic updates | RSA-2048 signed FIT + A/B slot switching and warm-reset fallback | Four partitions (`boot`, `rootfs_a`, `rootfs_b`, `data`), `pynq-ab-update`, PL driver with interrupts |
 
+Measured comparison against the vendor stock image on the same PYNQ-Z1 board:
+
+| Metric | Stock PYNQ v3.1.1 (Ubuntu 22.04) | Custom pynq-z1-mainline 1.0 |
+|---|---|---|
+| Kernel and bootloaders | Vendor Linux 6.6.10, U-Boot 2024.01, closed FSBL | Mainline Linux 7.3.7, open U-Boot SPL and U-Boot 2026.01 |
+| Disk image and actual used space | ~7.8 GiB image (>5 GiB used) | 270 MiB image (~38.0 MiB used: 12.7 MiB `/boot` + 25.3 MiB `/`, 17 MiB rootfs archive) |
+| Available RAM at idle (512 MiB DDR3) | ~150–220 MiB (Jupyter, systemd, background services) | ~448.3 MiB available (93.6% of 478.8 MiB kernel `MemTotal`); OS and services use ~20.6 MiB |
+| FPGA toolchain | Proprietary Vivado and prebuilt `base.bit` | Open Verilog synthesis (OpenXC7) directly inside BitBake |
+| Security, SBOM, and updates | Default `xilinx` password, single slot, manual `apt` | SSH keys, RSA-2048 Verified Boot, dual-slot A/B panic fallback, SPDX |
+| Board hardware support | Full PYNQ Base Overlay (including HDMI and Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC, PWM audio and PDM mic, LED0..3, RGB LD4..5, debounced buttons/switches with IRQ, PMOD JA/JB, and ChipKIT/Arduino header (UART1, I2C0/1, SPI0, 52 EMIO GPIOs); QSPI and TMDS HDMI video omitted |
+
 ### 1.3. Explicit boundaries and assumptions
 
 1. **Immutable BootROM and non-destructive board policy.** Zynq-7000's primary
@@ -108,9 +119,10 @@ profiles:
    per the [stable maintainer's note](https://lore.kernel.org/all/2026110241-yarn-tweak-084d@gregkh/),
    but not officially LTS until designated on kernel.org).
 3. **PL scope.** We implement a complete open Verilog → OpenXC7 → PCAP → kernel
-   driver and hardware interrupt flow for a custom AXI3 peripheral;
-   reimplementing the full PYNQ Base Overlay (HDMI, audio, Python libraries) is
-   out of scope.
+   driver and hardware interrupt flow covering AXI3 registers, six RGB PWM
+   channels, PWM audio, 2.50 MHz PDM microphone capture, and 52 EMIO GPIO plus
+   UART1/I2C0/I2C1/SPI0 header routing; TMDS HDMI video and the Python PYNQ Base
+   Overlay libraries remain out of scope.
 4. **Verified Boot threat model.** RSA-2048 signatures authenticate FIT
    configurations (kernel, base FDT, and overlays) against the public key
    embedded in `u-boot.img` without burning eFUSEs. Because BootROM loads
@@ -449,24 +461,34 @@ checksums of intermediate and current binaries are listed in section 8.1):
 
 ---
 
-## 4. Linux 7.3.7 kernel, custom Device Tree, networking, and system time
+## 4. Linux 7.3.7 kernel, Device Tree, PS peripherals, networking, and system time
 
-### 4.1. Kernel configuration and custom source Device Trees
+### 4.1. Kernel configuration, source Device Trees, and PS controllers
 
 `linux-pynq-mainline_7.3.7.bb` builds the upstream kernel archive using
 `multi_v7_defconfig` and `pynq-fpga.cfg`, enabling Zynq PCAP FPGA management
 (`CONFIG_FPGA_MGR_ZYNQ_FPGA=y`, `CONFIG_OF_FPGA_REGION=y`), dynamic DT overlays
-(`CONFIG_OF_OVERLAY=y`), and strict physical memory protection
-(`CONFIG_STRICT_DEVMEM=y`, `CONFIG_IO_STRICT_DEVMEM=y`).
+(`CONFIG_OF_OVERLAY=y`), strict physical memory protection
+(`CONFIG_STRICT_DEVMEM=y`, `CONFIG_IO_STRICT_DEVMEM=y`), the Cadence hardware
+watchdog (`CONFIG_CADENCE_WATCHDOG=y`), and USB 2.0 Host class drivers (HID,
+mass storage, CDC-ACM, and FTDI, CP210x, CH341, and PL2303 USB-serial adapters).
 
 Three clean source Device Trees are maintained in `pynq-z1-linux-dtb_1.0.bb`
 atop `zynq-7000.dtsi`:
 - `zynq-pynq-z1-ps-draft.dts` for the single-slot laboratory profile
-  (`root=/dev/mmcblk0p2 rw rootwait`);
-- `zynq-pynq-z1-ps-slota.dts` and `zynq-pynq-z1-ps-slotb.dts` for the dual-slot
-  A/B profile (`/dev/mmcblk0p2` and `/dev/mmcblk0p3` with `rootdelay=2 panic=5`
-  so an unmountable slot triggers a 5-second panic reset instead of hanging
-  indefinitely on `rootwait`).
+  (`root=/dev/mmcblk0p2 rw rootwait`), enabling on-chip **XADC** temperature and
+  voltage monitoring (`/sys/bus/iio/devices/iio:device0`), **`/dev/watchdog0`**,
+  **USB 2.0 High-Speed Host** (`usb1` EHCI over the external ULPI USB3320 PHY:
+  because Linux 7.3.7's `ci_hdrc` probes ULPI before `usb-nop-xceiv` deasserts
+  reset, MIO 46 is held high via `usb-ulpi-rst-hog` after SPL's 1 ms reset pulse
+  so the 60 MHz ULPI clock stays active), the 118-line **GPIO** controller (54
+  MIO + 64 EMIO lines with named PMOD JA/JB and ChipKIT/Arduino pin labels), and
+  hard PS buses routed via EMIO (`/dev/ttyPS1`, `/dev/i2c-0`, `/dev/i2c-1`,
+  `/dev/spidev0.0`);
+- `zynq-pynq-z1-ps-slota.dts` and `zynq-pynq-z1-ps-slotb.dts` inheriting the
+  full peripheral tree for the dual-slot A/B profile (`/dev/mmcblk0p2` and
+  `/dev/mmcblk0p3` with `rootdelay=2 panic=5` so an unmountable slot triggers a
+  5-second panic reset instead of hanging indefinitely on `rootwait`).
 
 ### 4.2. MDIO scan latency, `/boot/uEnv.txt` format, and MAC provisioning
 
@@ -587,13 +609,29 @@ synchronizes reset release, and implements an **AXI3** 32-bit slave across a
 | Offset | Register | Access | Bitfields |
 |---:|---|---|---|
 | `0x00` | `ID_REG` | Read-only | Peripheral identifier `0x50594E31` (ASCII PYN1) |
-| `0x04` | `CTRL_REG` | Read / write | Bits 3..0 manual LED3..0 state; bits 7..4 software override mask |
+| `0x04` | `CTRL_REG` | Read / write | Bits 3..0 manual LED3..0 state; bits 7..4 override mask (resets to `0xF0` with all LEDs off) |
 | `0x08` | `STATUS_REG` | Read-only | Bits 3..0 active LEDs, 5..4 debounced switches, 9..6 debounced buttons |
 | `0x0C` | `COUNT_REG` | Read-only | Free-running 32-bit 100 MHz cycle counter |
 | `0x10` | `SCRATCH_REG` | Read / write | 32-bit test register supporting narrow byte-strobe writes |
 | `0x14` | `IRQ_EN_REG` | Read / write | Interrupt enable mask (bits 1..0 switches, 5..2 buttons, bit 6 self-test) |
 | `0x18` | `IRQ_STAT_REG` | Write-1-to-Clear | Latched pending events; writing 1 clears bits while preserving new edges |
 | `0x1C` | `IRQ_TRIG_REG` | Write-only | Writing 1 injects a pending event for automated end-to-end IRQ self-testing |
+| `0x20` | `RGB4_PWM_REG` | Read / write | Three 8-bit 24.41 kHz PWM channels for tri-color LD4 (bits 23..16 red, 15..8 green, 7..0 blue) |
+| `0x24` | `RGB5_PWM_REG` | Read / write | Three 8-bit 24.41 kHz PWM channels for tri-color LD5 (bits 23..16 red, 15..8 green, 7..0 blue) |
+| `0x28` | `AUDIO_CTRL_REG` | Read / write | Bit 0 `AUD_SD` amp enable, bit 1 `M_CLK` 2.50 MHz PDM mic enable, bits 31..16 `AUD_PWM` tone divider |
+| `0x2C` | `PDM_MIC_REG` | Read-only | Bits 31..16 16-bit frame counter, bits 15..0 PDM 1-density across 4096 clocks (1.64 ms) |
+
+Alongside the AXI3 peripheral, top-level `main.v` routes PYNQ-Z1 expansion
+headers through 7-series bidirectional IOBUF primitives (`T = ~EMIO*TN`)
+directly to hard PS7 controllers:
+- **PMOD JA (8 pins) and PMOD JB (8 pins)** → EMIO GPIO 0..15 (`/dev/gpiochip0`
+  offsets 54..69 with interrupt support in `gpio-zynq`);
+- **ChipKIT / Arduino Shield header:** D0/D1 → UART1 (`/dev/ttyPS1`),
+  SCL/SDA → I2C0 (`/dev/i2c-0`), SPI header → SPI0 (`/dev/spidev0.0`, with
+  slave-select input tied high to prevent master mode-fault errors), digital
+  pins D2..D13, A0..A5, and IO26..IO42 → EMIO GPIO 16..50 (offsets 70..104), and
+  the onboard crypto-auth data pin → EMIO GPIO 51 (offset 105);
+- **HDMI TX DDC channel** → I2C1 (`/dev/i2c-1`).
 
 The registered interrupt output drives `IRQF2P[0]` (with the remaining nineteen
 lines tied low), mapping to **GIC ID 61** (shared peripheral interrupt SPI 29,
@@ -607,14 +645,18 @@ download cache is populated:
 1. Unpacks three SHA-256-pinned Linux x86-64 archives: OpenXC7 synthesis tools,
    the XC7Z020-CLG400 device database, and OSS CAD Suite simulation binaries.
 2. Runs `axi_led_ctrl_tb.v` in Icarus Verilog, verifying skewed write channels,
-   burst reads, contact-bounce rejection, switch and button interrupts, partial
-   and full Write-1-to-Clear operations, and software interrupt injection.
-3. Executes Yosys → nextpnr-xilinx → fasm2frames → xc7frames2bit with zero
-   warnings and a routed **123.55 MHz** maximum frequency against the 100.00 MHz
+   burst reads, RGB PWM channels, audio tone divider and PDM microphone
+   decimator, contact-bounce rejection, switch and button interrupts,
+   Write-1-to-Clear operations, and software interrupt injection.
+3. Synthesizes with relative RTL filenames and strips host `"src"` path
+   attributes from `hardware.json` (zero build-path leakage), then runs seeded
+   place-and-route (`nextpnr-xilinx --seed 1` → fasm2frames → xc7frames2bit)
+   across 82 package pins achieving **107.00 MHz** against the 100.00 MHz
    target.
 4. `bit2zynqbin.py` extracts the timestamp-free configuration frame payload
    (4,045,564 bytes), byte-swaps 32-bit words for Zynq PCAP DMA (sync word
-   `66 55 99 aa`), and writes deterministic `/lib/firmware/pynq-z1-axi-led.bin`.
+   `66 55 99 aa`), verifies both SHA-256 digests, and writes deterministic
+   `/lib/firmware/pynq-z1-axi-led.bin`.
 
 ---
 
@@ -638,8 +680,11 @@ DTB and are applied through two overlays targeting `&fpga_full`:
 compatible device node:
 1. Enables FCLK0 through the Common Clock Framework, claims `40000000-40000fff`
    in `/proc/iomem`, and verifies the PYN1 hardware signature.
-2. Registers `pynq-z1:green:ld0..3` in the standard Linux LED subsystem and
-   exposes control, counter, and interrupt attributes in sysfs.
+2. Registers ten standard Linux LED devices — four green LEDs
+   `pynq-z1:green:ld0..3` (defaulting to off) and six 8-bit PWM channels
+   `pynq-z1:{red,green,blue}:ld4..5` (`max_brightness = 255`) — alongside
+   control, counter, interrupt, audio (`audio_enable`, `audio_freq_hz`), and
+   digital PDM microphone (`mic_enable`, `mic_pdm_density`) sysfs attributes.
 3. Requests a threaded `IRQF_ONESHOT` handler via `devm_request_threaded_irq()`:
 
 ```mermaid
@@ -675,20 +720,26 @@ Splitting the handler solves two Zynq-7000 hardware/kernel constraints at once:
 
 On module unload, managed resources release in reverse order: hardware interrupt
 enable is cleared first, followed by IRQ free, LED unregistration, MMIO unmap,
-and clock disable. On physical board pynq2, both runtime `modprobe pynq-fpga-ovl`
-(measured 99.93 MHz, `heartbeat` LED transitions, clean `/proc/iomem` release)
-and `#conf-axi` boot (99.96 MHz) were verified. `pynq-axi-sysfs-check` validates
-`/proc/interrupts` registration and `poll(POLLPRI)` wakeups. Excerpt from the
-live runtime PCAP load on pynq2:
+and clock disable. On both physical bench boards (pynq1 and pynq2), runtime
+`modprobe pynq-fpga-ovl` verified PCAP DMA programming (measured 99.93 MHz,
+10 Linux LED devices defaulting to off, audio tone divider, live 2.50 MHz PDM
+microphone frame capture, XADC die telemetry, USB 2.0 EHCI Host, hardware
+watchdog, bidirectional EMIO JA0 IOBUF drive/readback, SPI0 transfers, and
+I2C0/I2C1 bus probes). Self-test log from board pynq2:
 
 ```text
-[   17.095154] fpga_manager fpga0: writing pynq-z1-axi-led.bin to Xilinx Zynq FPGA Manager
-[   17.383436] pynq_fpga_ovl: applied overlay pynq-z1-axi-led.dtbo (changeset 1)
-[   17.397629] pynq-axi-led 40000000.axi-led-ctrl: probed OpenXC7 M_AXI_GP0 peripheral ('PYN1', FCLK0=100000000 Hz)
 fpga_manager state : operating
 /proc/iomem claim  : 40000000-40000fff : 40000000.axi-led-ctrl
 sysfs device_id    : 0x50594e31 (PYN1)
-CCF fclk_hz / meas : 100000000 Hz / +20040411 cycles in 0.2005 s -> 99.93 MHz
+CCF fclk_hz / meas : 100000000 Hz / +20034537 cycles in 0.2005 s -> 99.93 MHz
+sysfs scratch      : 0xDEADBEEF then 0x12345678
+Linux LEDs / inputs: mask=0xA->0xA, mask=0x5->0x5, hw_mode=0xF->0x0, sw=0x3, btns=0x0
+RGB PWM LEDs       : ld4_r=128/255, ld5_b=200/255 (restored to 0)
+Audio PWM / PDM Mic: tone=440 Hz (muted), mic_pdm=1736/4096 (seq=5)
+Zynq XADC telemetry: die_temp=44.8 C, VCCODDR=1.497 V
+PS/EMIO buses      : gpiochip0=118 lines (line54='JA0'), usb1=ok, wdt=ok, i2c0=ok, i2c1=ok, spi0=ok, ttyPS1=ok
+PL->PS IRQ_F2P     : irq_count 0 -> 1, last_events=0x40, poll=POLLPRI
+PASS: Kernel driver + DT overlay + IRQ_F2P verified via sysfs/LED class (no /dev/mem)!
 ```
 
 ---
@@ -864,23 +915,24 @@ with **zero byte differences** across all 15 deployed binaries and all three
 
 ### 8.1. Current build checksums (distro pynq-z1-mainline 1.0)
 
-The table separates verification of the current binary from prior silicon
-validation of the corresponding subsystem on board pynq2:
+The table separates verification of the current binary from silicon validation
+across physical bench boards pynq1 and pynq2:
 
-| Artifact in deploy directory | Current SHA-256 | Current binary verified on | Prior subsystem validation on pynq2 silicon |
+| Artifact in deploy directory | Current SHA-256 | Current binary verified on | Silicon validation on pynq1 / pynq2 |
 |---|---|---|---|
-| `pynq-z1-spl-lab/boot.bin` | `41d4d205820668140a7cba7105dd4bbb6713d2fb1182c6c07c9dc8fe40750ce6` | 684 of 684 ref match; QEMU boot and clock summary | Revision `1944cdce...` with identical DDR3 Silicon 3.0 timings + 128 MiB memtester |
-| `pynq-z1-spl-lab/u-boot.img` | `fee045832be3f08983522b5c9d60d3fc73a4f8d69401f233853cb4fa5cb7ebca` | Byte-identical binary: pynq2 silicon and QEMU | Cold MicroSD boot on pynq2 |
+| `pynq-z1-spl-lab/boot.bin` | `41d4d205820668140a7cba7105dd4bbb6713d2fb1182c6c07c9dc8fe40750ce6` | Cold MicroSD boot on pynq1 and pynq2; 684 of 684 ref match; QEMU | FCLK0..3 (100 / 142.86 / 200 / 166.67 MHz) + 128 MiB memtester |
+| `pynq-z1-spl-lab/u-boot.img` | `fee045832be3f08983522b5c9d60d3fc73a4f8d69401f233853cb4fa5cb7ebca` | Byte-identical binary: pynq1, pynq2, and QEMU | Cold MicroSD boot and per-board `/boot/uEnv.txt` MAC import |
 | `pynq-z1-spl-release/boot.bin` | `400247b3f8b9c17248a94ffee1d4bafc6e385ebab6524873045320f7a1220125` | 684 of 684 ref match; QEMU Verified Boot | Revision `f0184bce...` (two-cycle fallback and 93 UART Ctrl+C bursts) |
 | `pynq-z1-spl-release/u-boot.img` | `41c9ac3dd1c72077f7568d819b015f64e53ac7266375ab2fdab488f6dae7aa8c` | Byte-identical binary: pynq2 silicon and QEMU | Verified automatic panic fallback on pynq2 |
-| `/lib/firmware/pynq-z1-axi-led.bin` | `cc840c36764d3262a927ef3f6fcfe91ae881e67212e87972d2ab83ab890e037f` | Icarus Verilog sim, 123.55 MHz route, two clean syntheses | Pre-IRQ revision `175afab6...` verified over PCAP DMA on pynq2 |
-| `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Build-time overlay application check | Revision `fb817dff...` verified via runtime module load on pynq2 |
+| `/lib/firmware/pynq-z1-axi-led.bin` | `2c0bf2017e9a30b2759c961863caf1a9ffc3c1062459ddbf8fd01bf5befa4457` | pynq1 and pynq2 silicon (82 pins, 107.00 MHz, zero host paths in JSON) | PCAP DMA, 10 LED/RGB PWM channels, 2.50 MHz PDM mic, EMIO IOBUF/SPI0/I2C0..1, IRQ_F2P[0] |
+| `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Live overlay load on pynq1 and pynq2; build-time overlay check | Runtime `pynq-fpga-ovl` load and GIC ID 61 delivery on both boards |
 | `devicetree/zynq-pynq-z1-axi-led-ext.dtbo` | `bdeb820067c9b2648134dea85b02f7ae41ef27251f1ca3436fd81e8a89269642` | Build-time overlay application check | Revision `fd36a3ff...` verified via conf-axi boot on pynq2 |
-| `zImage` (Linux 7.3.7 kernel) | `fd9e21779bc0e8c1a42958918963baf43e4b3dac46816d28cd126a53b218ec3f` | QEMU boot in distro 1.0 images | Same 7.3.7 kernel source/config verified on pynq2 in FIT `1e9153f9...` |
-| `pynq-z1-fit-signed/image.ub` | `f9e1750efd96eae9332f2a0e1171c70a1a3968f3ca9ab2cc3c5135409f86a063` | RSA-2048 verified by release U-Boot in QEMU | Prior signed FIT `1e9153f9...` verified on pynq2 |
-| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `81a0a7932e60b0f7c86628fc6777a36a80596861571221d80b23a20c6e3e718f` | Automated QEMU boot checking clocks and PL driver | Prior bench WIC `ef23d2ca...` verified on pynq2 |
-| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `e214b5484381480362833a14213c401a8c99b41833828dbf26321a5a17287355` | Single-slot hardened WIC, bit-exact across rebuilds | — |
-| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `1dbc2f465ea8f517001b5c69a1158747d3dbeeda3218546eec191f1d7de7aa74` | Full QEMU Verified Boot; bit-exact across cold rebuilds | Two-cycle panic A/B fallback proven on pynq2 |
+| `zImage` (Linux 7.3.7 kernel) | `add22c9703d681f3a2777848c8355fc6f92e8d95f0944c41d88507b5c840916b` | Booted live on pynq1 and pynq2 inside FIT `839dd638...` | USB 2.0 Host EHCI, Watchdog, XADC, Gigabit Ethernet, PCAP DMA, GPIO/EMIO |
+| `pynq-z1-fit-lab/image.ub` | `839dd638d7de7a9dbbed15aa7ad7bbbdffd60c66daa6408de82c51b4b60318d0` | Booted from MicroSD on pynq1 and pynq2 | Full PS + PL self-test via `pynq-axi-sysfs-check` on both boards |
+| `pynq-z1-fit-signed/image.ub` | `27b585d3b0c84749f3dfd2a996af3d67f307327b2648744dda84692230ad4947` | Build-time RSA-2048 signing check with slota/slotb trees | Signing mechanism verified on pynq2 with revision `1e9153f9...` (current binary not yet reflashed) |
+| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `abd4e49c6b47e0367d90f608de0098b6a2ce13d6b67c3528833b201c61072cc4` | Reproducible bench WIC containing all updated PS and PL artifacts | All constituent binaries (SPL, U-Boot, FIT, PL, ko, self-test) running live on pynq1 and pynq2 |
+| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `f9d93394b68f9d4031b0ad1262e365726fa49f169b39f718213098f9be9753c6` | Single-slot hardened WIC with signed FIT `27b585d3...` | — |
+| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `5259b39e5d8d07df860ae0670af6ce48cd4a02c51bc1f037d456e3c97d596ff0` | Dual-slot hardened WIC with signed FIT `27b585d3...` | Two-cycle panic fallback proven on pynq2 on prior revision `1dbc2f46...` |
 
 ### 8.2. Checklist once the board is powered back on
 

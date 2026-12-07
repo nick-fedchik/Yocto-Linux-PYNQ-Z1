@@ -4,11 +4,13 @@
  * Uses only sysfs, Linux LED class, and /proc/iomem (no /dev/mem access).
  */
 #include <fcntl.h>
+#include <linux/gpio.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -136,11 +138,81 @@ int main(void)
     uint32_t btn = read_u32(DEV_DIR "/buttons");
     write_text(DEV_DIR "/led_hw_mode", "0xf");
     uint32_t hw_m = read_u32(DEV_DIR "/led_hw_mode");
-    printf("Linux LEDs / inputs: mask=0xA->0x%X, mask=0x5->0x%X, hw_mode=0x%X, sw=0x%X, btns=0x%X\n",
+    /* Restore software LED control with all LEDs cleanly off */
+    write_text(DEV_DIR "/led_hw_mode", "0x0");
+    set_leds_mask(0x0U);
+    printf("Linux LEDs / inputs: mask=0xA->0x%X, mask=0x5->0x%X, hw_mode=0x%X->0x0, sw=0x%X, btns=0x%X\n",
            l_a, l_b, hw_m, sw, btn);
     if (l_a != 0xAU || l_b != 0x5U || hw_m != 0xFU) {
         fprintf(stderr, "LED class verification failed\n");
         return 1;
+    }
+
+    /* Verify RGB PWM LEDs LD4 & LD5 (0..255 duty) and restore to 0 */
+    write_text("/sys/class/leds/pynq-z1:red:ld4/brightness", "128");
+    write_text("/sys/class/leds/pynq-z1:blue:ld5/brightness", "200");
+    uint32_t ld4_r = read_u32("/sys/class/leds/pynq-z1:red:ld4/brightness");
+    uint32_t ld5_b = read_u32("/sys/class/leds/pynq-z1:blue:ld5/brightness");
+    write_text("/sys/class/leds/pynq-z1:red:ld4/brightness", "0");
+    write_text("/sys/class/leds/pynq-z1:blue:ld5/brightness", "0");
+    printf("RGB PWM LEDs       : ld4_r=%u/255, ld5_b=%u/255 (restored to 0)\n", ld4_r, ld5_b);
+    if (ld4_r != 128U || ld5_b != 200U) {
+        fprintf(stderr, "RGB PWM LED verification failed\n");
+        return 1;
+    }
+
+    /* Verify Audio tone divider (muted) and live 2.50 MHz PDM Microphone frame capture */
+    write_text(DEV_DIR "/audio_freq_hz", "440");
+    uint32_t aud_hz = read_u32(DEV_DIR "/audio_freq_hz");
+    write_text(DEV_DIR "/audio_freq_hz", "0");
+    write_text(DEV_DIR "/mic_enable", "1");
+    usleep(8000);
+    char pdm_buf[64];
+    read_text(DEV_DIR "/mic_pdm_density", pdm_buf, sizeof(pdm_buf));
+    write_text(DEV_DIR "/mic_enable", "0");
+    unsigned int pdm_ones = 0, pdm_seq = 0;
+    if (sscanf(pdm_buf, "%u/4096 (seq=%u)", &pdm_ones, &pdm_seq) != 2 || pdm_seq == 0 || pdm_ones > 4096U) {
+        fprintf(stderr, "PDM microphone verification failed: '%s'\n", pdm_buf);
+        return 1;
+    }
+    printf("Audio PWM / PDM Mic: tone=%u Hz (muted), mic_pdm=%s\n", aud_hz, pdm_buf);
+    if (aud_hz < 438U || aud_hz > 442U) {
+        fprintf(stderr, "Audio frequency divider mismatch: %u\n", aud_hz);
+        return 1;
+    }
+
+    /* Verify Zynq XADC die temperature & DDR3 rail and PS/EMIO peripheral nodes */
+    if (access("/sys/bus/iio/devices/iio:device0/in_temp0_raw", R_OK) == 0) {
+        char raw_s[32], off_s[32], scl_s[32], ddr_raw_s[32], ddr_scl_s[32];
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_raw", raw_s, sizeof(raw_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_offset", off_s, sizeof(off_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_temp0_scale", scl_s, sizeof(scl_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_voltage5_vccoddr_raw", ddr_raw_s, sizeof(ddr_raw_s));
+        read_text("/sys/bus/iio/devices/iio:device0/in_voltage5_vccoddr_scale", ddr_scl_s, sizeof(ddr_scl_s));
+        double temp_c = ((strtod(raw_s, NULL) + strtod(off_s, NULL)) * strtod(scl_s, NULL)) / 1000.0;
+        double vddr_v = (strtod(ddr_raw_s, NULL) * strtod(ddr_scl_s, NULL)) / 1000.0;
+        printf("Zynq XADC telemetry: die_temp=%.1f C, VCCODDR=%.3f V\n", temp_c, vddr_v);
+    }
+
+    int gfd = open("/dev/gpiochip0", O_RDONLY);
+    if (gfd >= 0) {
+        struct gpiochip_info cinfo;
+        struct gpio_v2_line_info linfo;
+        memset(&cinfo, 0, sizeof(cinfo));
+        memset(&linfo, 0, sizeof(linfo));
+        linfo.offset = 54; /* EMIO[0] = PMOD JA0 */
+        if (ioctl(gfd, GPIO_GET_CHIPINFO_IOCTL, &cinfo) == 0 &&
+            ioctl(gfd, GPIO_V2_GET_LINEINFO_IOCTL, &linfo) == 0) {
+            printf("PS/EMIO buses      : gpiochip0=%u lines (line54='%s'), usb1=%s, wdt=%s, i2c0=%s, i2c1=%s, spi0=%s, ttyPS1=%s\n",
+                   cinfo.lines, linfo.name,
+                   access("/sys/bus/usb/devices/usb1", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/watchdog0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/i2c-0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/i2c-1", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/spidev0.0", F_OK) == 0 ? "ok" : "n/a",
+                   access("/dev/ttyPS1", F_OK) == 0 ? "ok" : "n/a");
+        }
+        close(gfd);
     }
 
     read_text(PROC_IRQ, buf, sizeof(buf));
@@ -149,7 +221,8 @@ int main(void)
         return 1;
     }
 
-    write_text(DEV_DIR "/irq_enable", "0x7f");
+    /* Isolate bit 6 (software self-test) during trigger so concurrent BTN/SW bounce cannot race last_events */
+    write_text(DEV_DIR "/irq_enable", "0x40");
     int pfd = open(DEV_DIR "/irq_count", O_RDONLY);
     if (pfd < 0) {
         perror(DEV_DIR "/irq_count");
@@ -180,6 +253,8 @@ int main(void)
     ibuf[rn] = '\0';
     uint32_t c_after = (uint32_t)strtoul(ibuf, NULL, 0);
     uint32_t last_ev = read_u32(DEV_DIR "/irq_last_events");
+    /* Enable all 7 interrupt sources (SW0..1, BTN0..3, SW_TRIG) after self-test */
+    write_text(DEV_DIR "/irq_enable", "0x7f");
     printf("PL->PS IRQ_F2P     : irq_count %u -> %u, last_events=0x%02X, poll=POLLPRI\n",
            c_before, c_after, last_ev);
     if (c_after < c_before + 1U || (last_ev & 0x40U) == 0U) {

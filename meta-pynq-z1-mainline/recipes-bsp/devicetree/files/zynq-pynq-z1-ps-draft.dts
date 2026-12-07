@@ -2,6 +2,7 @@
 /dts-v1/;
 
 #include "zynq-7000.dtsi"
+#include <dt-bindings/gpio/gpio.h>
 
 / {
 	model = "Digilent PYNQ-Z1";
@@ -9,8 +10,12 @@
 
 	aliases {
 		ethernet0 = &gem0;
+		i2c0 = &i2c0;
+		i2c1 = &i2c1;
 		mmc0 = &sdhci0;
 		serial0 = &uart0;
+		serial1 = &uart1;
+		spi0 = &spi0;
 	};
 
 	memory@0 {
@@ -21,6 +26,11 @@
 	chosen {
 		bootargs = "root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait devtmpfs.mount=1 clk_ignore_unused";
 		stdout-path = "serial0:115200n8";
+	};
+
+	usb_phy0: phy0 {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
 	};
 };
 
@@ -35,12 +45,86 @@
 	ps-clk-frequency = <50000000>;
 };
 
+&adc {
+	status = "okay";
+};
+
+&watchdog0 {
+	status = "okay";
+	timeout-sec = <10>;
+};
+
+&gpio0 {
+	status = "okay";
+	gpio-line-names =
+		"MIO0", "MIO1_QSPI_CS", "MIO2_QSPI_IO0", "MIO3_QSPI_IO1",
+		"MIO4_QSPI_IO2", "MIO5_QSPI_IO3", "MIO6_QSPI_CLK", "MIO7",
+		"MIO8_QSPI_FBCLK", "MIO9_ETH_RST_N", "MIO10", "MIO11",
+		"MIO12", "MIO13", "MIO14_UART0_RX", "MIO15_UART0_TX",
+		"MIO16_ETH_TXCK", "MIO17_ETH_TXD0", "MIO18_ETH_TXD1", "MIO19_ETH_TXD2",
+		"MIO20_ETH_TXD3", "MIO21_ETH_TXCTL", "MIO22_ETH_RXCK", "MIO23_ETH_RXD0",
+		"MIO24_ETH_RXD1", "MIO25_ETH_RXD2", "MIO26_ETH_RXD3", "MIO27_ETH_RXCTL",
+		"MIO28_USB_D4", "MIO29_USB_DIR", "MIO30_USB_STP", "MIO31_USB_NXT",
+		"MIO32_USB_D0", "MIO33_USB_D1", "MIO34_USB_D2", "MIO35_USB_D3",
+		"MIO36_USB_CLK", "MIO37_USB_D5", "MIO38_USB_D6", "MIO39_USB_D7",
+		"MIO40_SD_CLK", "MIO41_SD_CMD", "MIO42_SD_D0", "MIO43_SD_D1",
+		"MIO44_SD_D2", "MIO45_SD_D3", "MIO46_USB_RST_N", "MIO47_SD_CD",
+		"MIO48", "MIO49", "MIO50", "MIO51",
+		"MIO52_ETH_MDC", "MIO53_ETH_MDIO",
+		"JA0", "JA1", "JA2", "JA3", "JA4", "JA5", "JA6", "JA7",
+		"JB0", "JB1", "JB2", "JB3", "JB4", "JB5", "JB6", "JB7",
+		"CK_IO2", "CK_IO3", "CK_IO4", "CK_IO5", "CK_IO6", "CK_IO7",
+		"CK_IO8", "CK_IO9", "CK_IO10", "CK_IO11", "CK_IO12", "CK_IO13",
+		"CK_A0", "CK_A1", "CK_A2", "CK_A3", "CK_A4", "CK_A5",
+		"CK_IO26", "CK_IO27", "CK_IO28", "CK_IO29", "CK_IO30", "CK_IO31",
+		"CK_IO32", "CK_IO33", "CK_IO34", "CK_IO35", "CK_IO36", "CK_IO37",
+		"CK_IO38", "CK_IO39", "CK_IO40", "CK_IO41", "CK_IO42", "CRYPTO_SDA";
+
+	usb-ulpi-rst-hog {
+		gpio-hog;
+		gpios = <46 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "usb0-ulpi-rst-n";
+	};
+};
+
 &uart0 {
 	status = "okay";
 };
 
+&uart1 {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+};
+
+&i2c1 {
+	status = "okay";
+	clock-frequency = <100000>;
+};
+
+&spi0 {
+	status = "okay";
+	num-cs = <1>;
+
+	spidev@0 {
+		compatible = "rohm,dh2228fv";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+	};
+};
+
 &sdhci0 {
 	status = "okay";
+};
+
+&usb0 {
+	status = "okay";
+	dr_mode = "host";
+	usb-phy = <&usb_phy0>;
 };
 
 &gem0 {
