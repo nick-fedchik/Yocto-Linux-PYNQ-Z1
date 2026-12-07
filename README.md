@@ -6,7 +6,7 @@ Reproducible custom **Yocto Project Scarthgap** Linux distribution (distro **pyn
 
 - **Custom first- and second-stage bootloaders (U-Boot SPL and U-Boot 2026.01):**
   - `gen_ps7_init_pynq_z1.py` synthesizes all 18 Zynq-7000 PS7 initialization tables (684 register operations across Silicon 1.0, 2.0, and 3.0) directly from AMD UG585 equations, Micron MT41K256M16 / MT41J256M16 RE-125 16-bit DDR3-1066 (525 MHz) JEDEC timings, PYNQ-Z1 MIO pin muxing, FCLK0..3 clocks (100 / 142.86 / 200 / 166.67 MHz), and PCB + CLG400 package flight-time calibration seeds.
-  - Cold-booted from MicroSD on physical PYNQ-Z1 hardware and stress-tested with `memtester 128M 1` (all 16 memory patterns passed).
+  - Cold-booted from MicroSD on physical PYNQ-Z1 hardware and stress-tested with `memtester 128M 1` (all 16 memory patterns passed; our lab bench uses two identical Digilent PYNQ-Z1 boards, **pynq1** in JTAG mode for parallel Zephyr RTOS tests and **pynq2** as the Yocto Linux hardware validation target).
 - **Mainline Linux 7.3.7 with source Device Trees and Overlays:**
   - Clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), explicit Ethernet PHY node at MDIO address 0 (cutting MACB Ethernet registration from 39.54 s to 1.51 s), per-board MAC provisioning via `/boot/uEnv.txt`, Chrony 4.5 NTP synchronization, Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection (`CONFIG_IO_STRICT_DEVMEM=y`).
 - **Self-contained OpenXC7 Verilog synthesis inside BitBake:**
@@ -71,7 +71,7 @@ stateDiagram-v2
 
 - [`meta-pynq-z1-mainline/`](meta-pynq-z1-mainline/) — standalone Yocto Scarthgap BSP and distro layer (`TEMPLATECONF`, U-Boot SPL + PS7 generator, Linux 7.3.7, OpenXC7 FPGA synthesis, kernel modules, RSA-2048 FIT signing, `pynq-ab-update`, and WIC layouts)
 - [`fpga/`](fpga/) — standalone OpenXC7 / Apio Verilog projects (`fpga/pynq-z1-led/` pure-PL 125 MHz blinky and `fpga/pynq-z1-axi-led/` PS7 + AXI3 + IRQ peripheral with Icarus Verilog testbench)
-- [`articles/`](articles/) — publication-ready engineering articles ([Ukrainian](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) and [English](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md))
+- [`articles/`](articles/) — publication-ready articles: [Yocto from scratch tutorial for DOU (UA)](articles/Yocto-From-Scratch-DOU-Article-UA.md), plus full Zynq-7000 hardware deep dives ([Ukrainian](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) and [English](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md))
 - [`docs/`](docs/) — complete reference guides (including self-contained single-script Appendix A), engineering roadmap, and baseline bring-up notes (UA/EN)
 - [`meta-pynq-z1/`](meta-pynq-z1/) — minimal historical stage-1 layer used during initial rootfs bring-up
 - [`experiments/pynq-z1-dts/`](experiments/pynq-z1-dts/) — reference scripts and source DTS from early DTB/MDIO/MAC bring-up

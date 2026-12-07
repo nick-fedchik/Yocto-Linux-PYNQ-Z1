@@ -5,8 +5,10 @@ Draft guides for system engineers
 **Status as of December 7, 2026.** The complete open **pynq-z1-mainline**
 distribution stack (version 1.0) has been built, verified for bit-for-bit
 cold offline reproducibility without shared sstate cache, and validated across
-subsystems on physical board pynq2 and in QEMU emulation. On a dedicated MicroSD
-card after cold power-on of pynq2, the end-to-end boot chain with zero prebuilt
+subsystems on physical board pynq2 and in QEMU emulation (the lab bench holds
+two identical Digilent PYNQ-Z1 boards, **pynq1** and **pynq2** — pynq1 stayed in
+JTAG mode for parallel Zephyr RTOS work while pynq2 served as the Yocto Linux
+target). On a dedicated MicroSD card after cold power-on of pynq2, the end-to-end boot chain with zero prebuilt
 PYNQ binaries passed: factory BootROM → custom U-Boot SPL 2026.01 (cold 16-bit
 DDR3-1066 initialization and `memtester 128M 1` stress run) → `u-boot.img` →
 RSA-2048 signature verification and two-cycle automatic A/B fallback via the

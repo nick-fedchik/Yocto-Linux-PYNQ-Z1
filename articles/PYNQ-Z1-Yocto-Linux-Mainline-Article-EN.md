@@ -405,9 +405,13 @@ already stress-tested on physical hardware.
 
 ### 3.3. Incremental hardware validation and DDR3 stress testing
 
-On physical board pynq2, bootloader replacement was validated in four sequential
-steps (full checksums of intermediate and current binaries are listed in
-section 8.1):
+Our laboratory bench has two identical physical Digilent PYNQ-Z1 boards,
+designated **pynq1** and **pynq2** on the local network: **pynq1** remained
+wired in JTAG mode for parallel Zephyr RTOS experiments (and lent a spare
+MicroSD card after backup), while all Yocto Linux hardware validation ran on
+**pynq2** with its original SD card set aside untouched as a recovery baseline.
+Bootloader replacement on pynq2 was validated in four sequential steps (full
+checksums of intermediate and current binaries are listed in section 8.1):
 
 1. **Second-stage U-Boot 2026.01 in RAM.** Loaded at `0x04000000` over TFTP from
    the stock bootloader after disabling instruction and data caches, confirming
@@ -515,8 +519,9 @@ gantt
      the release bootloader; PL firmware is loaded in Linux from the verified
      rootfs via `sudo modprobe pynq-fpga-ovl`.
 
-   Bench MAC examples (assign unique locally administered addresses on your own
-   network):
+   Because PYNQ-Z1 has no pre-programmed factory MAC EEPROM in a custom boot
+   flow, the two boards on our lab LAN use distinct locally administered
+   addresses (assign unique addresses on your own network):
 
    | Bench board | Entry in `/boot/uEnv.txt` | DHCP reservation |
    |---|---|---|
