@@ -1,4 +1,6 @@
-SUMMARY = "Experimental Linux device tree for PYNQ-Z1"
+SUMMARY = "Mainline Linux Device Trees and Overlays for Digilent PYNQ-Z1"
+LICENSE = "GPL-2.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
 COMPATIBLE_MACHINE = "^pynq-z1$"
 
 SRC_URI = "file://zynq-pynq-z1-ps-draft.dts \

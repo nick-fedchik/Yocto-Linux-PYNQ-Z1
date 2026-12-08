@@ -96,13 +96,16 @@ profiles:
 | `pynq-z1-release-image` | Single-slot hardened release profile | Locked release U-Boot without boot scripts + RSA-2048 signed FIT | Locked passwords, SSH key-only operator, scoped `sudo`, `memtester` |
 | `pynq-z1-ab-release-image` | Primary dual-slot hardened profile with atomic updates | RSA-2048 signed FIT + A/B slot switching and warm-reset fallback | Four partitions (`boot`, `rootfs_a`, `rootfs_b`, `data`), `pynq-ab-update`, PL driver with interrupts |
 
-Measured comparison against the vendor stock image on the same PYNQ-Z1 board:
+Unlike the vendor stock image (designed around interactive Jupyter notebooks,
+Python libraries, and HDMI multimedia demos), the custom distribution is
+tailored for real-time laboratory work with radio-electronic peripherals:
 
 | Metric | Stock PYNQ v3.1.1 (Ubuntu 22.04) | Custom pynq-z1-mainline 1.0 |
 |---|---|---|
+| Target purpose | General-purpose educational showcase (Jupyter, Python, HDMI video) | Real-time laboratory platform for radio-electronic peripherals (pure C stack) |
 | Kernel and bootloaders | Vendor Linux 6.6.10, U-Boot 2024.01, closed FSBL | Mainline Linux 7.3.7 PREEMPT_RT, open U-Boot SPL and U-Boot 2026.01 |
-| Disk image and actual used space | ~7.8 GiB image (>5 GiB used) | 270 MiB image (~46.5 MiB used including both PL bitstreams and C SDR tools; 20 MiB rootfs archive) |
-| Available RAM at idle (512 MiB DDR3) | ~150–220 MiB (Jupyter, systemd, background services) | ~413.6 MiB available plus 32 MiB dedicated `sdr_dma_ring` (`0x1c000000`); OS and services use ~22 MiB |
+| Disk image and actual used space | ~7.8 GiB image (>5 GiB used) | 270 MiB image (~46 MiB used including both PL bitstreams and C tools; 20 MiB rootfs archive) |
+| Available RAM at idle (512 MiB DDR3) | ~150–220 MiB (Jupyter, systemd, background services) | ~414.6 MiB available plus 32 MiB dedicated `sdr_dma_ring` (`0x1c000000`); OS and services use ~32 MiB |
 | FPGA toolchain | Proprietary Vivado and prebuilt `base.bit` | Open Verilog synthesis (OpenXC7) inside BitBake (general I/O and DIY SDR profiles) |
 | Security, SBOM, and updates | Default `xilinx` password, single slot, manual `apt` | SSH keys, RSA-2048 Verified Boot, dual-slot A/B panic fallback, SPDX |
 | Board hardware support | Full PYNQ Base Overlay (including HDMI and Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC (6 external A0..A5 VAUX channels + `iiod`), PWM audio and PDM mic, LED0..3, RGB LD4..5, debounced buttons/switches with IRQ, PMOD JA/JB, ChipKIT/Arduino header (UART1, I2C0/1, SPI0, EMIO GPIOs), 64-bit S_AXI_HP0 DMA ring, and `/dev/ptp0` PHC |
@@ -987,12 +990,12 @@ across physical bench boards pynq1 and pynq2:
 | `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Live overlay load on pynq1 and pynq2; build-time overlay check | Runtime `pynq-fpga-ovl` load and GIC ID 61 delivery on both boards |
 | `devicetree/zynq-pynq-z1-axi-led-ext.dtbo` | `bdeb820067c9b2648134dea85b02f7ae41ef27251f1ca3436fd81e8a89269642` | Build-time overlay application check | Revision `fd36a3ff...` verified via conf-axi boot on pynq2 |
 | `devicetree/zynq-pynq-z1-sdr.dtbo` | `551df5338bac170e7b998832d967fc484dfbb1857e3c29caf5cc6ec924861f1d` | Live `dtbo=pynq-z1-sdr.dtbo` load on pynq1 and pynq2 | Binds `pynq-sdr-ring.ko`, `/dev/pynq-sdr-ring`, `/dev/ptp0`, GIC ID 62 |
-| `zImage` (Linux 7.3.7 PREEMPT_RT) | `dec172a63cc5fdff266e9726b13b931ecec3b15f174934b96e778c34d01f886d` | Booted live on pynq1 and pynq2 inside FIT `2ad98f09...` | `cyclictest` (65–120 µs max), IIO VAUX + `iiod`, PTP/PPS, USB 2.0 EHCI, Watchdog |
-| `pynq-z1-fit-lab/image.ub` | `2ad98f0949fc5a2e94c9d64f4716c96dc8a1db732e6f7d0b747c665190050417` | Booted from MicroSD on pynq1 and pynq2 | Passed both `pynq-axi-sysfs-check` and `pynq-sdr-check` on both boards |
-| `pynq-z1-fit-signed/image.ub` | `bc4d46c245b9c20b454453efb1b906c6397d4a02cb38671eca7e81e4c65bde50` | Build-time RSA-2048 signing check with slota/slotb trees | Signing mechanism verified on pynq2 with revision `1e9153f9...` (current binary not yet reflashed) |
-| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `a3a771b4f57e63693d3223151b92bca2d5c14b03d2844e3ed7b230662ed15067` | Python-free bench WIC with both PL profiles and C SDR tools | All constituent binaries running live on pynq1 and pynq2 |
-| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `34cf8c52e4b280eb008f60177ec0b7caee9c753b40889583b0a9cd02ae1f2488` | Single-slot Python-free hardened WIC with signed FIT `bc4d46c2...` | — |
-| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `2a2435dddf181b48078e8b68a4b51b1718154836a0dba63e2a249bb782bbaf2c` | Dual-slot Python-free hardened WIC with signed FIT `bc4d46c2...` | Two-cycle panic fallback proven on pynq2 on prior revision `1dbc2f46...` |
+| `zImage` (Linux 7.3.7 PREEMPT_RT) | `35344f04c7fe724f5072f302f833c9a81a1e09a3b0d57b09b1747c7dc169f914` | Booted live on pynq1 and pynq2 inside FIT `89970c88...` | `cyclictest` (65–120 µs max), IIO VAUX + `iiod`, PTP/PPS, USB 2.0 EHCI, Watchdog |
+| `pynq-z1-fit-lab/image.ub` | `89970c88bb88ef7a6bf7a4fd2d1b61deb326c4b50e56a767139d615d269fc434` | Booted from MicroSD on pynq1 and pynq2 | Passed both `pynq-axi-sysfs-check` and `pynq-sdr-check` on both boards |
+| `pynq-z1-fit-signed/image.ub` | `c527cfbe64060254453a60388f7b358076ff6260f6dcb5ab5e1ff4e7defd9d3d` | Build-time RSA-2048 signing check with slota/slotb trees | Signing mechanism verified on pynq2 with revision `1e9153f9...` (current binary not yet reflashed) |
+| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `6fdc2baed9d857fabbda089f66858469be031b8ccdee10761f986f0a331ba1fd` | Python-free bench WIC fully synced onto live pynq1 and pynq2 | Entire `/boot` and rootfs running live on pynq1 and pynq2 |
+| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `2698a9cdb08f55008512f211be9601dc9d957beb54d754f8bb5d0fb56e347e5b` | Single-slot Python-free hardened WIC with signed FIT `c527cfbe...` | — |
+| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `90f005668af12a0192548dfaee7a06a7867e6d5352244765764916bc54322497` | Dual-slot Python-free hardened WIC with signed FIT `c527cfbe...` | Two-cycle panic fallback proven on pynq2 on prior revision `1dbc2f46...` |
 
 ### 8.2. Checklist once the board is powered back on
 
@@ -1011,9 +1014,14 @@ across physical bench boards pynq1 and pynq2:
 
 ## Distribution layer source tree
 
-All BitBake recipes, `gen_ps7_init_pynq_z1.py`, Verilog RTL and Icarus Verilog
-testbench, Device Tree Overlays, the `pynq-axi-led` kernel driver,
-`pynq-ab-update`, and initialization templates are published in
+All custom and modified source code is published in
 [nick-fedchik/Yocto-Linux-PYNQ-Z1](https://github.com/nick-fedchik/Yocto-Linux-PYNQ-Z1)
-(`meta-pynq-z1-mainline/`, 84 files; single-file offline extraction is also
-preserved in Appendix A of `docs/PYNQ-Z1-Yocto-Linux-Mainline-Guideline-EN.md`).
+under the licenses of the respective subsystems: modified Linux 7.3.7 kernel
+sources, loadable kernel modules (`pynq-axi-led`, `pynq-fpga-ovl`,
+`pynq-sdr-ring`), and Device Trees/Overlays are also mirrored under top-level
+`linux-kernel/` under **GPL-2.0-only** (UAPI ioctl header under **GPL-2.0-only
+WITH Linux-syscall-note**), `gen_ps7_init_pynq_z1.py` for U-Boot SPL under
+**GPL-2.0-or-later**, Verilog RTL, BitBake recipes, and userspace C utilities
+under **MIT**, and documentation/articles under **Apache-2.0** (single-file
+offline extraction of all 84 files in `meta-pynq-z1-mainline/` is preserved in
+Appendix A of `docs/PYNQ-Z1-Yocto-Linux-Mainline-Guideline-EN.md`).

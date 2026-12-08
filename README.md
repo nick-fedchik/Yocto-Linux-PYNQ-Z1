@@ -69,7 +69,8 @@ stateDiagram-v2
 
 ## Repository layout
 
-- [`meta-pynq-z1-mainline/`](meta-pynq-z1-mainline/) — standalone Yocto Scarthgap BSP and distro layer (`TEMPLATECONF`, U-Boot SPL + PS7 generator, Linux 7.3.7, OpenXC7 FPGA synthesis, kernel modules, RSA-2048 FIT signing, `pynq-ab-update`, and WIC layouts)
+- [`meta-pynq-z1-mainline/`](meta-pynq-z1-mainline/) — standalone Yocto Scarthgap BSP and distro layer (`TEMPLATECONF`, U-Boot SPL + PS7 generator, Linux 7.3.7 `PREEMPT_RT`, OpenXC7 FPGA synthesis, kernel modules, RSA-2048 FIT signing, `pynq-ab-update`, and WIC layouts)
+- [`linux-kernel/`](linux-kernel/) — complete browseable tree of all modified Linux 7.3.7 kernel sources (`drivers/iio/adc/xilinx-xadc-core.c` and patch), loadable kernel modules (`pynq-axi-led`, `pynq-fpga-ovl`, `pynq-sdr-ring`), Device Trees/Overlays, and kernel config fragments under **GPL-2.0-only**
 - [`fpga/`](fpga/) — standalone OpenXC7 / Apio Verilog projects (`fpga/pynq-z1-led/` pure-PL 125 MHz blinky, `fpga/pynq-z1-axi-led/` 82-pin general I/O peripheral, and `fpga/pynq-z1-sdr/` 64-bit `S_AXI_HP0` DMA + IEEE-1588 PHC + Bank 35 `VAUX` SDR design)
 - [`articles/`](articles/) — publication-ready articles: [Yocto from scratch tutorial for DOU (UA)](articles/Yocto-From-Scratch-DOU-Article-UA.md), plus full Zynq-7000 hardware deep dives ([Ukrainian](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md) and [English](articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-EN.md))
 - [`docs/`](docs/) — complete reference guides (including self-contained single-script Appendix A), engineering roadmap, and baseline bring-up notes (UA/EN)
@@ -115,4 +116,9 @@ See [`articles/PYNQ-Z1-Yocto-Linux-Mainline-Article-UA.md`](articles/PYNQ-Z1-Yoc
 
 ## License
 
-Repository default license is **Apache-2.0** (see [`LICENSE`](LICENSE)); individual BitBake recipes, Verilog RTL, Linux kernel modules/DTS, and U-Boot SPL files carry explicit SPDX license headers (MIT, GPL-2.0-only, and GPL-2.0-or-later — full texts in [`LICENSES/`](LICENSES/)).
+All custom and modified source code is published under the license of its respective subsystem (full license texts in [`LICENSES/`](LICENSES/) and [`LICENSE`](LICENSE)):
+
+- **Linux kernel modifications, loadable kernel modules, and Device Trees** ([`linux-kernel/`](linux-kernel/), [`meta-pynq-z1-mainline/recipes-kernel/`](meta-pynq-z1-mainline/recipes-kernel/), [`meta-pynq-z1-mainline/recipes-bsp/devicetree/`](meta-pynq-z1-mainline/recipes-bsp/devicetree/)): **GPL-2.0-only** (userspace ioctl header [`pynq_sdr_ring_uapi.h`](linux-kernel/modules/pynq-sdr-ring/pynq_sdr_ring_uapi.h) under **GPL-2.0-only WITH Linux-syscall-note**; see [`linux-kernel/COPYING`](linux-kernel/COPYING)).
+- **U-Boot SPL and PS7 initialization generator** ([`meta-pynq-z1-mainline/recipes-bsp/u-boot/`](meta-pynq-z1-mainline/recipes-bsp/u-boot/)): **GPL-2.0-or-later** (U-Boot board DTS under **GPL-2.0-only**).
+- **OpenXC7 Verilog RTL, BitBake recipes, and userspace C utilities** ([`fpga/`](fpga/), `recipes-bsp/fpga/`, `recipes-core/`): **MIT**.
+- **Documentation, articles, and general repository files** ([`articles/`](articles/), [`docs/`](docs/)): **Apache-2.0** (see [`LICENSE`](LICENSE)).

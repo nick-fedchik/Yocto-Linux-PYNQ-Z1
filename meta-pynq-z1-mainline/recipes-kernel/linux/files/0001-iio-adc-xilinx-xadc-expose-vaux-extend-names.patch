@@ -1,8 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mykola Fedchyk <nick@fedchik.org.ua>
-Date: Mon, 7 Dec 2026 23:58:00 +0200
+Date: Tue, 8 Dec 2026 07:55:00 +0200
 Subject: [PATCH] iio: adc: xilinx-xadc: expose vauxN names and fix
  simultaneous-mode idle mask
+
+SPDX-License-Identifier: GPL-2.0-only
 
 1. Populate chan->channel and chan->extend_name ("vpvn" / "vaux0".."vaux15")
    for DT xlnx,channels nodes so sysfs and iiod expose in_voltage*_vauxN_raw.
@@ -14,7 +16,20 @@ Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
 ---
 --- a/drivers/iio/adc/xilinx-xadc-core.c
 +++ b/drivers/iio/adc/xilinx-xadc-core.c
-@@ -829,6 +829,9 @@
+@@ -9,6 +9,12 @@
+  *  - XADC hardmacro: Xilinx UG480
+  *  - ZYNQ XADC interface: Xilinx UG585
+  *  - AXI XADC interface: Xilinx PG019
++ *
++ * Modified 2026-12-08 by Mykola Fedchyk <nick@fedchik.org.ua>:
++ *  - Expose canonical extend_name ("vpvn", "vaux0".."vaux15") and channel
++ *    indices for Device Tree xlnx,channels nodes in sysfs and iiod.
++ *  - Fold upper VAUX scan-mask bits into lower bits in xadc_postdisable()
++ *    when XADC_CONF1_SEQ_SIMULTANEOUS is active.
+  */
+ 
+ #include <linux/clk.h>
+@@ -829,6 +835,9 @@
  	 * mode for dual external mux configurations, continuous otherwise.
  	 */
  	seq_mode = xadc_get_seq_mode(xadc, scan_mask);
@@ -24,7 +39,7 @@ Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
  
  	/* Enable all channels and calibration */
  	ret = xadc_write_adc_reg(xadc, XADC_REG_SEQ(0), scan_mask & 0xffff);
-@@ -1274,11 +1277,21 @@
+@@ -1274,11 +1283,21 @@
  			chan->scan_type.sign = 's';
  
  		if (reg == 0) {

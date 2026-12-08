@@ -102,14 +102,16 @@ flowchart TB
 | `pynq-z1-release-image` | Однослотовий захищений профіль | Заблокований випускний U-Boot без зовнішніх скриптів + підписаний RSA-2048 FIT | Паролі заблоковано, вхід лише за SSH-ключем оператора, вузький перелік прав `sudo`, `memtester` |
 | `pynq-z1-ab-release-image` | Основний двослотовий захищений профіль з атомарними оновленнями | Підписаний RSA-2048 FIT + перемикання слотів A/B і автоматичний відкат через регістр стану скидання | Чотири розділи (`boot`, `rootfs_a`, `rootfs_b`, `data`), утиліта `pynq-ab-update`, драйвер ПЛІС із перериваннями |
 
-Порівняння виміряних характеристик зі штатним образом виробника на тій самій
-платі PYNQ-Z1:
+На відміну від штатного образу виробника (орієнтованого на інтерактивні блокноти
+Jupyter, Python і мультимедійні демонстрації), власний дистрибутив сформовано
+під лабораторні задачі роботи з радіоелектронною периферією в реальному часі:
 
 | Параметр | Штатний образ PYNQ v3.1.1 (Ubuntu 22.04) | Дистрибутив pynq-z1-mainline 1.0 |
 |---|---|---|
+| Призначення образу | Навчально-демонстраційне середовище загального призначення (Jupyter, Python, відео HDMI) | Лабораторна платформа реального часу для роботи з радіоелектронною периферією (чистий стек мовою C) |
 | Ядро та завантажувачі | Вендорне ядро Linux 6.6.10, U-Boot 2024.01 і закритий FSBL | Основна гілка Linux 7.3.7 PREEMPT_RT, відкриті U-Boot SPL та U-Boot 2026.01 |
-| Обсяг образу та фактично зайняте місце | Образ ~7,8 ГіБ (зайнято понад 5 ГіБ) | Образ 270 МіБ (зайнято близько 46,5 МіБ разом із двома прошивками ПЛІС та утилітами SDR; архів rootfs 20 МіБ) |
-| Доступна ОЗП після старту (512 МіБ DDR3) | Близько 150–220 МіБ (Jupyter, systemd, фонові служби) | Близько 413,6 МіБ доступно плюс 32 МіБ виділеного DMA-буфера SDR (`0x1c000000`); уся ОС займає ~22 МіБ |
+| Обсяг образу та фактично зайняте місце | Образ ~7,8 ГіБ (зайнято понад 5 ГіБ) | Образ 270 МіБ (зайнято близько 46 МіБ разом із двома прошивками ПЛІС та утилітами; архів rootfs 20 МіБ) |
+| Доступна ОЗП після старту (512 МіБ DDR3) | Близько 150–220 МіБ (Jupyter, systemd, фонові служби) | Близько 414,6 МіБ доступно плюс 32 МіБ виділеного DMA-буфера (`0x1c000000`); уся ОС і служби займають ~32 МіБ |
 | Інструментарій ПЛІС | Пропрієтарний пакет Vivado та готовий бінарний `base.bit` | Повністю відкритий синтез Verilog (OpenXC7) у BitBake (базовий I/O та профіль DIY SDR) |
 | Захист, SBOM та оновлення | Стандартний пароль `xilinx`, один кореневий розділ, `apt` | Ключі SSH, підпис RSA-2048, подвійні слоти A/B з автоповерненням, SPDX |
 | Підтримка периферії плати | Повний PYNQ Base Overlay (включно з HDMI та Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC (6 аналогових входів A0..A5 + `iiod`), аудіо ШІМ і PDM-мікрофон, LED0..3, RGB LD4..5, кнопки і тумблери з перериваннями, PMOD JA/JB, роз'єм ChipKIT/Arduino (UART1, I2C0/1, SPI0, EMIO GPIO), 64-бітне кільце S_AXI_HP0 DMA та апаратний годинник `/dev/ptp0` |
@@ -1076,12 +1078,12 @@ pynq2):
 | `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Динамічне застосування на pynq1 і pynq2 та перевірка під час збірки | Модуль `pynq-fpga-ovl` і переривання GIC ID 61 на pynq1 та pynq2 |
 | `devicetree/zynq-pynq-z1-axi-led-ext.dtbo` | `bdeb820067c9b2648134dea85b02f7ae41ef27251f1ca3436fd81e8a89269642` | Перевірка накладання під час збірки | Ревізія `fd36a3ff...` перевірена при старті конфігурації conf-axi на pynq2 |
 | `devicetree/zynq-pynq-z1-sdr.dtbo` | `551df5338bac170e7b998832d967fc484dfbb1857e3c29caf5cc6ec924861f1d` | Динамічне застосування `dtbo=pynq-z1-sdr.dtbo` на pynq1 і pynq2 | Автозавантаження `pynq-sdr-ring.ko`, `/dev/pynq-sdr-ring`, `/dev/ptp0`, GIC ID 62 |
-| `zImage` (ядро Linux 7.3.7 PREEMPT_RT) | `dec172a63cc5fdff266e9726b13b931ecec3b15f174934b96e778c34d01f886d` | Прямий запуск на pynq1 і pynq2 у складі FIT `2ad98f09...` | `cyclictest` (макс. 65–120 мкс), IIO VAUX + `iiod`, PTP/PPS, USB 2.0 EHCI, Watchdog |
-| `pynq-z1-fit-lab/image.ub` | `2ad98f0949fc5a2e94c9d64f4716c96dc8a1db732e6f7d0b747c665190050417` | Холодний і теплий старт із MicroSD на pynq1 та pynq2 | Проходження обох самоперевірок `pynq-axi-sysfs-check` та `pynq-sdr-check` на обох платах |
-| `pynq-z1-fit-signed/image.ub` | `bc4d46c245b9c20b454453efb1b906c6397d4a02cb38671eca7e81e4c65bde50` | Перевірка підпису RSA-2048 при збірці зі слотами slota/slotb | Механізм підпису перевірено на pynq2 у ревізії `1e9153f9...` (поточний файл ще не перезаписувався) |
-| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `a3a771b4f57e63693d3223151b92bca2d5c14b03d2844e3ed7b230662ed15067` | Стендовий WIC без `python3` з обома профілями ПЛІС та C-пакетами SDR | Усі складові бінарні артефакти працюють уживу на платах pynq1 і pynq2 |
-| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `34cf8c52e4b280eb008f60177ec0b7caee9c753b40889583b0a9cd02ae1f2488` | Однослотовий захищений WIC без `python3` із підписаним FIT `bc4d46c2...` | — |
-| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `2a2435dddf181b48078e8b68a4b51b1718154836a0dba63e2a249bb782bbaf2c` | Двослотовий захищений WIC без `python3` із підписаним FIT `bc4d46c2...` | Двоцикловий відкат підтверджено на pynq2 на попередній ревізії `1dbc2f46...` |
+| `zImage` (ядро Linux 7.3.7 PREEMPT_RT) | `35344f04c7fe724f5072f302f833c9a81a1e09a3b0d57b09b1747c7dc169f914` | Прямий запуск на pynq1 і pynq2 у складі FIT `89970c88...` | `cyclictest` (макс. 65–120 мкс), IIO VAUX + `iiod`, PTP/PPS, USB 2.0 EHCI, Watchdog |
+| `pynq-z1-fit-lab/image.ub` | `89970c88bb88ef7a6bf7a4fd2d1b61deb326c4b50e56a767139d615d269fc434` | Холодний і теплий старт із MicroSD на pynq1 та pynq2 | Проходження обох самоперевірок `pynq-axi-sysfs-check` та `pynq-sdr-check` на обох платах |
+| `pynq-z1-fit-signed/image.ub` | `c527cfbe64060254453a60388f7b358076ff6260f6dcb5ab5e1ff4e7defd9d3d` | Перевірка підпису RSA-2048 при збірці зі слотами slota/slotb | Механізм підпису перевірено на pynq2 у ревізії `1e9153f9...` (поточний файл ще не перезаписувався) |
+| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `6fdc2baed9d857fabbda089f66858469be031b8ccdee10761f986f0a331ba1fd` | Повністю синхронізований з обома живими платами стендовий WIC без `python3` | Увесь `/boot` та коренева ФС працюють уживу на платах pynq1 і pynq2 |
+| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `2698a9cdb08f55008512f211be9601dc9d957beb54d754f8bb5d0fb56e347e5b` | Однослотовий захищений WIC без `python3` із підписаним FIT `c527cfbe...` | — |
+| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `90f005668af12a0192548dfaee7a06a7867e6d5352244765764916bc54322497` | Двослотовий захищений WIC без `python3` із підписаним FIT `c527cfbe...` | Двоцикловий відкат підтверджено на pynq2 на попередній ревізії `1dbc2f46...` |
 
 ### 8.2. Контрольний список після ввімкнення плати
 
@@ -1655,7 +1657,9 @@ PYNQ_EOF
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/devicetree/pynq-z1-linux-dtb_1.0.bb"
-SUMMARY = "Experimental Linux device tree for PYNQ-Z1"
+SUMMARY = "Mainline Linux Device Trees and Overlays for Digilent PYNQ-Z1"
+LICENSE = "GPL-2.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
 COMPATIBLE_MACHINE = "^pynq-z1$"
 
 SRC_URI = "file://zynq-pynq-z1-ps-draft.dts \
@@ -7868,9 +7872,11 @@ PYNQ_EOF
   cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/linux/files/0001-iio-adc-xilinx-xadc-expose-vaux-extend-names.patch"
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mykola Fedchyk <nick@fedchik.org.ua>
-Date: Mon, 7 Dec 2026 23:58:00 +0200
+Date: Tue, 8 Dec 2026 07:55:00 +0200
 Subject: [PATCH] iio: adc: xilinx-xadc: expose vauxN names and fix
  simultaneous-mode idle mask
+
+SPDX-License-Identifier: GPL-2.0-only
 
 1. Populate chan->channel and chan->extend_name ("vpvn" / "vaux0".."vaux15")
    for DT xlnx,channels nodes so sysfs and iiod expose in_voltage*_vauxN_raw.
@@ -7882,7 +7888,20 @@ Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
 ---
 --- a/drivers/iio/adc/xilinx-xadc-core.c
 +++ b/drivers/iio/adc/xilinx-xadc-core.c
-@@ -829,6 +829,9 @@
+@@ -9,6 +9,12 @@
+  *  - XADC hardmacro: Xilinx UG480
+  *  - ZYNQ XADC interface: Xilinx UG585
+  *  - AXI XADC interface: Xilinx PG019
++ *
++ * Modified 2026-12-08 by Mykola Fedchyk <nick@fedchik.org.ua>:
++ *  - Expose canonical extend_name ("vpvn", "vaux0".."vaux15") and channel
++ *    indices for Device Tree xlnx,channels nodes in sysfs and iiod.
++ *  - Fold upper VAUX scan-mask bits into lower bits in xadc_postdisable()
++ *    when XADC_CONF1_SEQ_SIMULTANEOUS is active.
+  */
+ 
+ #include <linux/clk.h>
+@@ -829,6 +835,9 @@
  	 * mode for dual external mux configurations, continuous otherwise.
  	 */
  	seq_mode = xadc_get_seq_mode(xadc, scan_mask);
@@ -7892,7 +7911,7 @@ Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
  
  	/* Enable all channels and calibration */
  	ret = xadc_write_adc_reg(xadc, XADC_REG_SEQ(0), scan_mask & 0xffff);
-@@ -1274,11 +1277,21 @@
+@@ -1274,11 +1283,21 @@
  			chan->scan_type.sign = 's';
  
  		if (reg == 0) {
