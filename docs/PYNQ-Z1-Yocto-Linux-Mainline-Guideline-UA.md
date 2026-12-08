@@ -107,12 +107,12 @@ flowchart TB
 
 | Параметр | Штатний образ PYNQ v3.1.1 (Ubuntu 22.04) | Дистрибутив pynq-z1-mainline 1.0 |
 |---|---|---|
-| Ядро та завантажувачі | Вендорне ядро Linux 6.6.10, U-Boot 2024.01 і закритий FSBL | Основна гілка Linux 7.3.7, відкриті U-Boot SPL та U-Boot 2026.01 |
-| Обсяг образу та фактично зайняте місце | Образ ~7,8 ГіБ (зайнято понад 5 ГіБ) | Образ 270 МіБ (зайнято близько 38,0 МіБ: 12,7 МіБ `/boot` + 25,3 МіБ `/`, архів rootfs 17 МіБ) |
-| Доступна ОЗП після старту (512 МіБ DDR3) | Близько 150–220 МіБ (Jupyter, systemd, фонові служби) | Близько 448,3 МіБ доступно (93,6% із 478,8 МіБ `MemTotal`); уся ОС займає ~20,6 МіБ |
-| Інструментарій ПЛІС | Пропрієтарний пакет Vivado та готовий бінарний `base.bit` | Повністю відкритий синтез Verilog (OpenXC7) безпосередньо в BitBake |
+| Ядро та завантажувачі | Вендорне ядро Linux 6.6.10, U-Boot 2024.01 і закритий FSBL | Основна гілка Linux 7.3.7 PREEMPT_RT, відкриті U-Boot SPL та U-Boot 2026.01 |
+| Обсяг образу та фактично зайняте місце | Образ ~7,8 ГіБ (зайнято понад 5 ГіБ) | Образ 270 МіБ (зайнято близько 46,5 МіБ разом із двома прошивками ПЛІС та утилітами SDR; архів rootfs 20 МіБ) |
+| Доступна ОЗП після старту (512 МіБ DDR3) | Близько 150–220 МіБ (Jupyter, systemd, фонові служби) | Близько 413,6 МіБ доступно плюс 32 МіБ виділеного DMA-буфера SDR (`0x1c000000`); уся ОС займає ~22 МіБ |
+| Інструментарій ПЛІС | Пропрієтарний пакет Vivado та готовий бінарний `base.bit` | Повністю відкритий синтез Verilog (OpenXC7) у BitBake (базовий I/O та профіль DIY SDR) |
 | Захист, SBOM та оновлення | Стандартний пароль `xilinx`, один кореневий розділ, `apt` | Ключі SSH, підпис RSA-2048, подвійні слоти A/B з автоповерненням, SPDX |
-| Підтримка периферії плати | Повний PYNQ Base Overlay (включно з HDMI та Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC, аудіо ШІМ і PDM-мікрофон, LED0..3, RGB LD4..5, кнопки і тумблери з перериваннями, PMOD JA/JB та роз'єм ChipKIT/Arduino (UART1, I2C0/1, SPI0, 52 лінії EMIO GPIO); свідомо не включено QSPI та відеопотік HDMI |
+| Підтримка периферії плати | Повний PYNQ Base Overlay (включно з HDMI та Python API) | SMP Cortex-A9, DDR3, MicroSD, Gigabit Ethernet, USB 2.0 Host, Watchdog, XADC (6 аналогових входів A0..A5 + `iiod`), аудіо ШІМ і PDM-мікрофон, LED0..3, RGB LD4..5, кнопки і тумблери з перериваннями, PMOD JA/JB, роз'єм ChipKIT/Arduino (UART1, I2C0/1, SPI0, EMIO GPIO), 64-бітне кільце S_AXI_HP0 DMA та апаратний годинник `/dev/ptp0` |
 
 ### 1.3. Чіткі межі та припущення
 
@@ -123,17 +123,16 @@ flowchart TB
    MicroSD або оперативної пам'яті, а контрольна картка плати залишається
    недоторканою.
 2. **Статус гілки ядра.** Рецепт закріплює **Linux 7.3.7** з офіційного архіву
-   [kernel.org](https://www.kernel.org/) за контрольною сумою SHA-256. Станом на
-   грудень 2026 року ця гілка має статус стабільної (призначення її
-   довгостроковою гілкою LTS очікується за
-   [планом супровідників](https://lore.kernel.org/all/2026110241-yarn-tweak-084d@gregkh/),
+   [kernel.org](https://www.kernel.org/) за контрольною сумою SHA-256 із
+   активним режимом реального часу `CONFIG_PREEMPT_RT=y`. Станом на грудень 2026
+   року ця гілка має статус стабільної (призначення її довгостроковою гілкою LTS
+   очікується за [планом супровідників](https://lore.kernel.org/all/2026110241-yarn-tweak-084d@gregkh/),
    але до офіційного оголошення на kernel.org не вважається наданим статусом).
-3. **Межі сумісності відносно штатного образу PYNQ v3.1.1.** Реалізовано повний
-   відкритий цикл синтезу й інтеграції периферійного блока AXI3 з перериваннями,
-   шістьма каналами ШІМ триколірних світлодіодів, тональним ШІМ-виходом,
-   захопленням кадрів PDM-мікрофона та комутацією 52 ліній EMIO і шин розширення
-   через OpenXC7. Поза межами реалізації залишаються п'ять відмінностей від
-   стокової прошивки:
+3. **Межі сумісності відносно штатного образу PYNQ v3.1.1.** Реалізовано два
+   взаємозамінні відкриті бітові потоки OpenXC7 — загального вводу-виводу
+   (`pynq-z1-axi-led.dtbo`) та приймально-цифрової обробки сигналів DIY SDR
+   (`pynq-z1-sdr.dtbo`). Відносно стокової прошивки зберігаються такі свідомі
+   відмінності:
    - **відео HDMI RX та HDMI TX (TMDS):** працює лише канал DDC (`/dev/i2c-1`),
      без високошвидкісних серіалізаторів зображення, блока VDMA та DRM-фреймбуфера;
    - **флеш-пам'ять QSPI (16 МіБ):** свідомо вимкнена в дереві пристроїв задля
@@ -141,13 +140,17 @@ flowchart TB
    - **потокове аудіо ALSA:** підтримуються тональний генератор і лічильник
      щільності PDM у sysfs без фільтрації PCM і DMA-драйвера ALSA для файлів
      `.wav`;
-   - **зовнішні аналогові входи Arduino A0..A5:** вбудований XADC вимірює
-     температуру й шини живлення кристала, але контакти A0..A5 підключені як
-     цифрові лінії 3,3 В EMIO GPIO, а не диференціальні аналогові пари VAUX;
+   - **розділення цифрового й аналогового режимів Arduino A0..A5 за оверлеями:**
+     у базовому оверлеї `pynq-z1-axi-led.dtbo` контакти A0..A5 скомпільовані як
+     цифрові лінії 3,3 В EMIO GPIO, а в оверлеї `pynq-z1-sdr.dtbo` цифрові буфери
+     відключені й активовані аналогові pass-транзистори Банку 35 для прямого
+     читання напруг на парах `vaux1`, `vaux9`, `vaux6`, `vaux15`, `vaux5` і
+     `vaux13` через PS-XADC та демон `iiod`;
    - **стек PYNQ та процесори MicroBlaze IOP:** замість середовища Ubuntu, `apt`,
-     Jupyter, бібліотеки Python `pynq` (XRT/CMA) і трьох софт-ядер MicroBlaze
-     застосовано прямі підсистеми ядра Linux (`/dev/gpiochip0`, `/dev/spidev0.0`,
-     `/dev/i2c-0`, `/dev/ttyPS1`, `fpga_manager`).
+     Jupyter, Python 3, бібліотеки `pynq` (XRT/CMA) і трьох софт-ядер MicroBlaze
+     застосовано прямі C-підсистеми ядра Linux (`/dev/pynq-sdr-ring`, `/dev/ptp0`,
+     `/dev/gpiochip0`, `/dev/spidev0.0`, `/dev/i2c-0`, `/dev/ttyPS1`,
+     `fpga_manager`).
 4. **Модель загроз перевіреного завантаження.** Підпис RSA-2048 гарантує
    цілісність і автентичність конфігурацій FIT (ядра, базового дерева пристроїв
    і накладень) відносно публічного ключа, вбудованого в `u-boot.img`, без
@@ -825,6 +828,51 @@ PL->PS IRQ_F2P     : irq_count 0 -> 1, last_events=0x40, poll=POLLPRI
 PASS: Kernel driver + DT overlay + IRQ_F2P verified via sysfs/LED class (no /dev/mem)!
 ```
 
+### 6.3. Профіль реального часу та DIY FPGA SDR (`pynq-z1-sdr.dtbo` і `pynq-sdr-ring.ko`)
+
+Для високошвидкісного приймання радіосигналів без Vivado та без Python/GNU Radio
+у цільовому образі шар підтримує другий спеціалізований оверлей ПЛІС, який
+завантажується командою `modprobe pynq-fpga-ovl dtbo=pynq-z1-sdr.dtbo`:
+
+1. **Ядро реального часу та ізольований 32 МіБ кільцевий буфер DDR3.** У ядрі
+   ввімкнено повне витіснення `CONFIG_PREEMPT_RT=y` і таймери високої
+   роздільної здатності (`cyclictest -S -m -p 80 -i 1000 -l 10000` на обох
+   платах фіксує середню затримку 40–43 мкс і максимум 69–86 мкс). У дереві
+   пристроїв виділено некешоване вікно `reserved-memory` обсягом 32 МіБ за
+   адресою `0x1c000000..0x1dffffff` (`no-map`), а змінна завантажувача
+   `fdt_high=0x0f000000` запобігає розміщенню релокованого DTB у цьому вікні.
+2. **Розв'язання апаратної колізії A0..A5 та аналогових ключів Банку 35 у
+   OpenXC7.** На платі PYNQ-Z1 контакти A0..A5 з'єднані одночасно з цифровими
+   виводами Банку 13 (`Y11, Y12, W11, V11, T5, U10`) і через дільник
+   2,32 кОм / 1,00 кОм — з диференціальними аналоговими входами Банку 35
+   (`VAUX1`, `VAUX9`, `VAUX6`, `VAUX15`, `VAUX5`, `VAUX13`). Оскільки компілятор
+   `nextpnr-xilinx` не експортує примітив `XADC`, а база `prjxray-db/zynq7` не
+   генерує FASM-бітів аналогових pass-транзисторів `RIOB33`, рецепт
+   `pynq-z1-sdr-fpga_1.0.bb` повністю виключає цифрові буфери на `ck_a[0..5]`
+   (та звільняє `PMOD JA/JB` під майбутню 12-бітну шину АЦП AD9226), а скрипт
+   `enable_xadc_vaux_frames.py` детерміновано прописує слова конфігурації
+   аналогових входів у кадрах `0x000024a6` та `0x000024a7`. Додатково
+   `pynq_fpga_ovl.ko` після кожного завантаження ПЛІС виконує `device_reprobe()`
+   для `f8007100.adc`, відновлюючи регістри секвенсора `XADC` після апаратного
+   скидання `PROG_B` (перевірка подачею 3,30 В через дільник підтвердила точний
+   відлік 4053 / 4017 ≈ 3,28 В та доступ по мережі через `iio_info -n <ip>`).
+3. **Магістраль 64-бітного DMA `S_AXI_HP0`, такт 65 МГц і апаратний годинник
+   IEEE-1588 (`/dev/ptp0`).** Модуль `pynq-sdr-ring.ko` перемикає мультиплексор
+   лінії `FCLK1` на `ARMPLL` (1300 МГц / 20 = рівно **65,000 МГц**), знімає
+   скидання мосту AFI0 у регістрі SLCR.FPGA_RST_CTRL (0xF8000240), переводить
+   канали читання й запису AFI0 (0xF8008000) у 64-бітний режим, надає пристрій
+   `/dev/pynq-sdr-ring` з некешованим write-combining відображенням `mmap`
+   32 МіБ кільця (захищеного апаратною маскою адреси в RTL у межах
+   0x1c000000..0x1dffffff) та очікуванням `poll(POLLIN)` за перериванням
+   IRQ_F2P[1] (GIC SPI 30), а також реєструє апаратний 64-бітний годинник
+   `/dev/ptp0` із точним 64-бітним дробовим підстроюванням частоти Q5.27 у ПЛІС.
+   Завантажувач `pynq_fpga_ovl.ko` синхронно підвантажує відповідний драйвер
+   дочірнього вузла через `request_module()`, а мережевий демон `iiod` (порт
+   TCP 30431) підтримує обмеження інтерфейсу через `IIOD_OPTS` у
+   `/etc/default/iiod`. Утиліта `pynq-sdr-check` підтвердила побітову точність
+   64-бітних пакетів I/Q із кільцевим переповненням і підстроюванням частоти
+   PHC (+100 ppm -> +206488 одиниць молодшого розряду) на обох платах.
+
 ---
 
 ## 7. Захист завантаження, атомарні A/B-оновлення і побітова відтворюваність
@@ -1020,17 +1068,20 @@ pynq2):
 |---|---|---|---|
 | `pynq-z1-spl-lab/boot.bin` | `41d4d205820668140a7cba7105dd4bbb6713d2fb1182c6c07c9dc8fe40750ce6` | Холодний старт із MicroSD на pynq1 і pynq2; збіг 684 із 684 операцій; QEMU | Такти FCLK0..3 (100 / 142,86 / 200 / 166,67 МГц) та memtester 128 МіБ |
 | `pynq-z1-spl-lab/u-boot.img` | `fee045832be3f08983522b5c9d60d3fc73a4f8d69401f233853cb4fa5cb7ebca` | Побітово той самий образ: pynq1, pynq2 та QEMU | Холодний старт із MicroSD та імпорт `/boot/uEnv.txt` на обох платах |
+| `pynq-z1-boot-script/boot.scr` | `93e4d29bb3fe9804ad5bfcaef313f9c80ad0783a3b909f81a008cf52f59683dc` | Перевірено при старті з MicroSD на pynq1 і pynq2 (`fdt_high=0x0f000000`) | Чисте виділення 32 МіБ вікна `0x1c000000..0x1dffffff` у `/proc/iomem` |
 | `pynq-z1-spl-release/boot.bin` | `400247b3f8b9c17248a94ffee1d4bafc6e385ebab6524873045320f7a1220125` | Збіг 684 із 684 операцій; старт із перевіркою підпису в QEMU | Ревізія `f0184bce...` (двоцикловий тест відкату та 93 серії Ctrl+C у UART) |
-| `pynq-z1-spl-release/u-boot.img` | `41c9ac3dd1c72077f7568d819b015f64e53ac7266375ab2fdab488f6dae7aa8c` | Побітово той самий образ: кристал pynq2 та QEMU | Підтверджено автоматичний відкат після паніки ядра на pynq2 |
+| `pynq-z1-spl-release/u-boot.img` | `9838721ea9eb2d975d1e14475b79cb8ffa305497363aadda399d8b4332eb4800` | Зібрано з `fdt_high=0x0f000000` і вбудованим ключем RSA-2048 | Автоматичний відкат після паніки ядра перевірено на pynq2 (`41c9ac3d...`) |
 | `/lib/firmware/pynq-z1-axi-led.bin` | `2c0bf2017e9a30b2759c961863caf1a9ffc3c1062459ddbf8fd01bf5befa4457` | Плати pynq1 і pynq2 (82 виводи, 107,00 МГц, без шляхів хоста в JSON) | PCAP DMA, 10 LED/RGB ШІМ, аудіо/PDM 2,50 МГц, EMIO IOBUF/SPI0/I2C0..1, IRQ_F2P[0] |
+| `/lib/firmware/pynq-z1-sdr.bin` | `bfa993bd6f5f2603e76af2cc65845e651aabaa5534aa395e62c6e09089317bc1` | Плати pynq1 і pynq2 (78,41 МГц при вимозі 75 МГц, ключі VAUX Банку 35) | 65 МГц FCLK1, 64-бітний S_AXI_HP0 DMA у 32 МіБ кільце, `/dev/ptp0`, VAUX1/9, IRQ_F2P[1] |
 | `devicetree/zynq-pynq-z1-axi-led.dtbo` | `ce03252c8f74d797166bd686d3689484b9b7710cbf47947531060596b93990bf` | Динамічне застосування на pynq1 і pynq2 та перевірка під час збірки | Модуль `pynq-fpga-ovl` і переривання GIC ID 61 на pynq1 та pynq2 |
 | `devicetree/zynq-pynq-z1-axi-led-ext.dtbo` | `bdeb820067c9b2648134dea85b02f7ae41ef27251f1ca3436fd81e8a89269642` | Перевірка накладання під час збірки | Ревізія `fd36a3ff...` перевірена при старті конфігурації conf-axi на pynq2 |
-| `zImage` (ядро Linux 7.3.7) | `add22c9703d681f3a2777848c8355fc6f92e8d95f0944c41d88507b5c840916b` | Прямий запуск на pynq1 і pynq2 у складі FIT `839dd638...` | USB 2.0 Host EHCI, Watchdog, XADC, Gigabit Ethernet, PCAP DMA, GPIO/EMIO |
-| `pynq-z1-fit-lab/image.ub` | `839dd638d7de7a9dbbed15aa7ad7bbbdffd60c66daa6408de82c51b4b60318d0` | Холодний і теплий старт із MicroSD на pynq1 та pynq2 | Повна перевірка PS та ПЛІС утилітою `pynq-axi-sysfs-check` на обох платах |
-| `pynq-z1-fit-signed/image.ub` | `27b585d3b0c84749f3dfd2a996af3d67f307327b2648744dda84692230ad4947` | Перевірка підпису RSA-2048 при збірці зі слотами slota/slotb | Механізм підпису перевірено на pynq2 у ревізії `1e9153f9...` (поточний файл ще не перезаписувався) |
-| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `abd4e49c6b47e0367d90f608de0098b6a2ce13d6b67c3528833b201c61072cc4` | Побітово відтворюваний стендовий WIC з усіма оновленими компонентами | Всі компоненти образу (SPL, U-Boot, FIT, прошивка ПЛІС, модуль і тест) працюють на pynq1 і pynq2 |
-| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `f9d93394b68f9d4031b0ad1262e365726fa49f169b39f718213098f9be9753c6` | Однослотовий захищений WIC із підписаним FIT `27b585d3...` | — |
-| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `5259b39e5d8d07df860ae0670af6ce48cd4a02c51bc1f037d456e3c97d596ff0` | Двослотовий захищений WIC із підписаним FIT `27b585d3...` | Двоцикловий відкат підтверджено на pynq2 на попередній ревізії `1dbc2f46...` |
+| `devicetree/zynq-pynq-z1-sdr.dtbo` | `551df5338bac170e7b998832d967fc484dfbb1857e3c29caf5cc6ec924861f1d` | Динамічне застосування `dtbo=pynq-z1-sdr.dtbo` на pynq1 і pynq2 | Автозавантаження `pynq-sdr-ring.ko`, `/dev/pynq-sdr-ring`, `/dev/ptp0`, GIC ID 62 |
+| `zImage` (ядро Linux 7.3.7 PREEMPT_RT) | `dec172a63cc5fdff266e9726b13b931ecec3b15f174934b96e778c34d01f886d` | Прямий запуск на pynq1 і pynq2 у складі FIT `2ad98f09...` | `cyclictest` (макс. 65–120 мкс), IIO VAUX + `iiod`, PTP/PPS, USB 2.0 EHCI, Watchdog |
+| `pynq-z1-fit-lab/image.ub` | `2ad98f0949fc5a2e94c9d64f4716c96dc8a1db732e6f7d0b747c665190050417` | Холодний і теплий старт із MicroSD на pynq1 та pynq2 | Проходження обох самоперевірок `pynq-axi-sysfs-check` та `pynq-sdr-check` на обох платах |
+| `pynq-z1-fit-signed/image.ub` | `bc4d46c245b9c20b454453efb1b906c6397d4a02cb38671eca7e81e4c65bde50` | Перевірка підпису RSA-2048 при збірці зі слотами slota/slotb | Механізм підпису перевірено на pynq2 у ревізії `1e9153f9...` (поточний файл ще не перезаписувався) |
+| `pynq-z1-spl-image-pynq-z1.rootfs.wic` | `a3a771b4f57e63693d3223151b92bca2d5c14b03d2844e3ed7b230662ed15067` | Стендовий WIC без `python3` з обома профілями ПЛІС та C-пакетами SDR | Усі складові бінарні артефакти працюють уживу на платах pynq1 і pynq2 |
+| `pynq-z1-release-image-pynq-z1.rootfs.wic` | `34cf8c52e4b280eb008f60177ec0b7caee9c753b40889583b0a9cd02ae1f2488` | Однослотовий захищений WIC без `python3` із підписаним FIT `bc4d46c2...` | — |
+| `pynq-z1-ab-release-image-pynq-z1.rootfs.wic` | `2a2435dddf181b48078e8b68a4b51b1718154836a0dba63e2a249bb782bbaf2c` | Двослотовий захищений WIC без `python3` із підписаним FIT `bc4d46c2...` | Двоцикловий відкат підтверджено на pynq2 на попередній ревізії `1dbc2f46...` |
 
 ### 8.2. Контрольний список після ввімкнення плати
 
@@ -1054,7 +1105,7 @@ pynq2):
 
 ## Додаток А. Створення шару дистрибутива
 
-Наведений нижче скрипт відтворює всі 68 файлів шару `meta-pynq-z1-mainline`
+Наведений нижче скрипт відтворює всі 84 файли шару `meta-pynq-z1-mainline`
 у каталозі `$HOME/yocto/meta-pynq-z1-mainline` без звернення до зовнішнього
 репозиторію:
 
@@ -1103,9 +1154,15 @@ pynq2):
   mkdir -p "$LAYER/recipes-kernel/linux/files"
   mkdir -p "$LAYER/recipes-kernel/pynq-axi-led"
   mkdir -p "$LAYER/recipes-kernel/pynq-axi-led/files"
+  mkdir -p "$LAYER/recipes-kernel/pynq-sdr-ring"
+  mkdir -p "$LAYER/recipes-kernel/pynq-sdr-ring/files"
+  mkdir -p "$LAYER/recipes-rt"
+  mkdir -p "$LAYER/recipes-rt/rt-tests"
   mkdir -p "$LAYER/recipes-support"
   mkdir -p "$LAYER/recipes-support/chrony"
   mkdir -p "$LAYER/recipes-support/chrony/files"
+  mkdir -p "$LAYER/recipes-support/libiio"
+  mkdir -p "$LAYER/recipes-support/libiio/files"
   mkdir -p "$LAYER/scripts"
   mkdir -p "$LAYER/wic"
 
@@ -1117,9 +1174,11 @@ Self-contained Yocto Project Scarthgap BSP and distribution layer (distro **pynq
 ## Highlights
 
 - **Open PS7 and 16-bit DDR3-1066 initialization (U-Boot SPL 2026.01):** `recipes-bsp/u-boot/files/gen_ps7_init_pynq_z1.py` synthesizes `ps7_init_gpl.c` directly from AMD UG585 register equations, Micron MT41K256M16 / MT41J256M16 RE-125 JEDEC timings, and PYNQ-Z1 PCB trace lengths without Vivado or XSCT.
-- **Mainline Linux 7.3.7 and Device Tree Overlays:** clean source Device Trees for lab and A/B slots (`rootdelay=2 panic=5`), USB 2.0 High-Speed Host (`usb1` EHCI over ULPI USB3320), Cadence hardware watchdog (`/dev/watchdog0`), on-chip XADC (`iio:device0`), 118-line MIO+EMIO GPIO, EMIO `ttyPS1` / `i2c-0` / `i2c-1` / `spidev0.0`, Zynq PCAP DMA FPGA manager, OF FPGA regions, and strict `/dev/mem` protection.
-- **Self-contained OpenXC7 Verilog synthesis in BitBake:** `pynq-z1-axi-led-fpga` runs Icarus Verilog simulation and path-independent Yosys → `nextpnr-xilinx --seed 1` → Project X-Ray synthesis across 82 pins from SHA-256-pinned archives, building a 4 KiB AXI3 peripheral on M_AXI_GP0 with silent LED reset, six 8-bit RGB PWM channels (LD4/LD5), PWM audio, 2.50 MHz PDM microphone capture, 1 ms contact debouncing, hardware interrupts on IRQ_F2P[0] (GIC SPI 29), and 52 bidirectional IOBUF EMIO lines across PMOD JA/JB and ChipKIT/Arduino headers.
-- **Linux platform driver (`pynq-axi-led.ko`):** registers 10 standard Linux LED devices (`ld0..3` + RGB `ld4..5`), audio/PDM sysfs attributes, and a threaded one-shot interrupt handler waking `poll(POLLPRI)` listeners via sysfs notifications.
+- **Mainline Linux 7.3.7 PREEMPT_RT and Device Tree Overlays:** real-time kernel (`CONFIG_PREEMPT_RT=y`, `cyclictest` max latency ~69–86 µs), 32 MiB reserved DMA carveout (`0x1c000000..0x1dffffff`), USB 2.0 High-Speed Host (`usb1` EHCI over ULPI USB3320), Cadence watchdog (`/dev/watchdog0`), on-chip XADC with six external Arduino `A0..A5` differential `VAUX` channels (`vaux1`, `vaux9`, `vaux6`, `vaux15`, `vaux5`, `vaux13`) and `iiod` TCP server, 118-line MIO+EMIO GPIO, EMIO `ttyPS1` / `i2c-0` / `i2c-1` / `spidev0.0`, Zynq PCAP DMA FPGA manager, and strict `/dev/mem` protection (`CONFIG_IO_STRICT_DEVMEM=y`).
+- **Self-contained OpenXC7 Verilog synthesis in BitBake (general I/O + DIY SDR profiles):**
+  - `pynq-z1-axi-led-fpga`: general-purpose 82-pin AXI3 peripheral (`107.00 MHz`) with 10 Linux LEDs (`ld0..3` + RGB PWM `ld4..5`), PWM audio, 2.50 MHz PDM microphone capture, `IRQ_F2P[0]` (GIC SPI 29), and 52 bidirectional IOBUF EMIO lines.
+  - `pynq-z1-sdr-fpga` + `pynq-sdr-ring.ko`: DIY FPGA SDR overlay (`dtbo=pynq-z1-sdr.dtbo`, `78.41 MHz` routed vs `65.00 MHz` `FCLK1`) freeing `PMOD JA/JB` for a 12-bit 65 MSPS AD9226 bus, disconnecting digital `CK_A0..5` buffers and enabling Bank 35 `RIOB33` analog pass-gates (`enable_xadc_vaux_frames.py`) for unshunted `A0..A5` `VAUX` analog inputs, streaming hardware-clamped 64-bit `S_AXI_HP0` bursts into the write-combining 32 MiB `/dev/pynq-sdr-ring` `mmap` buffer with `poll(POLLIN)` on `IRQ_F2P[1]` (GIC SPI 30), and exposing a 64-bit Q5.27 hardware IEEE-1588 PHC (`/dev/ptp0`).
+- **Pure C real-time & SDR userspace (zero Python in rootfs):** `libiio` + `iiod`, `linuxptp`, `libgpiod-tools`, `i2c-tools`, `spidev-test`, `ethtool`, `rt-tests`, `pynq-axi-sysfs-check`, and `pynq-sdr-check`.
 - **RSA-2048 Verified Boot and atomic A/B updates:** locked-down release bootloader, four-partition MBR layout (boot, rootfs_a, rootfs_b, data), `/usr/sbin/pynq-ab-update`, and automatic panic fallback via the upper nibble of the SLCR reset-status register.
 
 ## Recipe and artifact composition
@@ -1149,10 +1208,12 @@ erDiagram
     }
     OPENXC7_BITSTREAM {
         bin pynq_z1_axi_led "4KiB AXI3 + IRQ_F2P0"
+        bin pynq_z1_sdr "64b S_AXI_HP0 + PHC"
     }
     AXI_LED_MODULES {
         ko pynq_axi_led "IRQ_ONESHOT + leds"
         ko pynq_fpga_ovl "DT overlay loader"
+        ko pynq_sdr_ring "32MiB mmap + ptp0"
     }
 ```
 
@@ -1252,6 +1313,8 @@ PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/boot-script/files/boot.cmd"
 # Load optional per-board MAC and optional PL bitstream, then boot FIT.
+# Keep relocated FDT below 0x0f000000 so reserved-memory 0x1c000000..0x1dffffff stays free.
+setenv fdt_high 0x0f000000
 setenv bootargs
 setenv board_ethaddr
 setenv pl_enable_axi
@@ -1378,6 +1441,17 @@ PYNQ_EOF
 		reg = <0x00000000 0x20000000>;
 	};
 
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		sdr_dma_ring: buffer@1c000000 {
+			no-map;
+			reg = <0x1c000000 0x02000000>;
+		};
+	};
+
 	chosen {
 		bootargs = "root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait devtmpfs.mount=1 clk_ignore_unused";
 		stdout-path = "serial0:115200n8";
@@ -1402,6 +1476,45 @@ PYNQ_EOF
 
 &adc {
 	status = "okay";
+
+	/*
+	 * PYNQ-Z1 Arduino analog header A0..A5 routed via 2.32k/1.00k divider
+	 * to Bank 35 differential VAUX pairs (xlnx,channels reg = vaux_idx + 1):
+	 *   A0 -> VAUX1  (E17/D18) -> reg = <2>
+	 *   A4 -> VAUX5  (J20/H20) -> reg = <6>
+	 *   A2 -> VAUX6  (K14/J14) -> reg = <7>
+	 *   A1 -> VAUX9  (E18/E19) -> reg = <10>
+	 *   A5 -> VAUX13 (G19/G20) -> reg = <14>
+	 *   A3 -> VAUX15 (K16/J16) -> reg = <16>
+	 */
+	xlnx,channels {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		channel@2 {
+			reg = <2>;
+		};
+
+		channel@6 {
+			reg = <6>;
+		};
+
+		channel@7 {
+			reg = <7>;
+		};
+
+		channel@10 {
+			reg = <10>;
+		};
+
+		channel@14 {
+			reg = <14>;
+		};
+
+		channel@16 {
+			reg = <16>;
+		};
+	};
 };
 
 &watchdog0 {
@@ -1517,6 +1630,30 @@ PYNQ_EOF
 };
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/devicetree/files/zynq-pynq-z1-sdr.dtso"
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+&fpga_full {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	firmware-name = "pynq-z1-sdr.bin";
+
+	sdr-ring@40000000 {
+		compatible = "openxc7,pynq-z1-sdr-ring-1.0";
+		reg = <0x40000000 0x1000>, <0xf8008000 0x1000>;
+		reg-names = "axi_ctrl", "afi0";
+		memory-region = <&sdr_dma_ring>;
+		syscon = <&slcr>;
+		clocks = <&clkc 15>, <&clkc 16>, <&clkc 0>;
+		clock-names = "s_axi_aclk", "sdr_clk", "armpll";
+		interrupt-parent = <&intc>;
+		interrupts = <0 30 4>;
+	};
+};
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/devicetree/pynq-z1-linux-dtb_1.0.bb"
 SUMMARY = "Experimental Linux device tree for PYNQ-Z1"
 COMPATIBLE_MACHINE = "^pynq-z1$"
@@ -1525,12 +1662,14 @@ SRC_URI = "file://zynq-pynq-z1-ps-draft.dts \
     file://zynq-pynq-z1-ps-slota.dts \
     file://zynq-pynq-z1-ps-slotb.dts \
     file://zynq-pynq-z1-axi-led.dtso \
-    file://zynq-pynq-z1-axi-led-ext.dtso"
+    file://zynq-pynq-z1-axi-led-ext.dtso \
+    file://zynq-pynq-z1-sdr.dtso"
 DT_FILES = "zynq-pynq-z1-ps-draft.dts \
     zynq-pynq-z1-ps-slota.dts \
     zynq-pynq-z1-ps-slotb.dts \
     zynq-pynq-z1-axi-led.dtso \
-    zynq-pynq-z1-axi-led-ext.dtso"
+    zynq-pynq-z1-axi-led-ext.dtso \
+    zynq-pynq-z1-sdr.dtso"
 
 inherit devicetree
 
@@ -1540,9 +1679,14 @@ PROVIDES = ""
 do_install:append() {
     install -Dm 0644 ${B}/zynq-pynq-z1-axi-led.dtbo \
         ${D}${nonarch_base_libdir}/firmware/pynq-z1-axi-led.dtbo
+    install -Dm 0644 ${B}/zynq-pynq-z1-sdr.dtbo \
+        ${D}${nonarch_base_libdir}/firmware/pynq-z1-sdr.dtbo
 }
 
-FILES:${PN} += "${nonarch_base_libdir}/firmware/pynq-z1-axi-led.dtbo"
+FILES:${PN} += " \
+    ${nonarch_base_libdir}/firmware/pynq-z1-axi-led.dtbo \
+    ${nonarch_base_libdir}/firmware/pynq-z1-sdr.dtbo \
+"
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/axi_led_ctrl.v"
@@ -2553,6 +2697,72 @@ if __name__ == "__main__":
     sys.exit(main())
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/enable_xadc_vaux_frames.py"
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Enable Bank 35 RIOB33 analog VAUX pass-transistors in OpenXC7 frames.
+
+OpenXC7's precompiled xc7z020clg400 chipdb omits the XADC BEL, and
+prjxray-db/zynq7 does not emit FASM bits for the Bank 35 RIOB33.IOB_PADOUT ->
+RIOB_MONITOR_P/N analog CMOS transmission gates. Without those configuration
+words in frames 0x000024a6 (+0x26) and 0x000024a7 (+0x27), external analog
+inputs on PYNQ-Z1 Arduino A0..A5 remain open-circuited at the IOB pad ring.
+
+This deterministic post-fasm2frames pass enables the analog input mode words on
+the six PYNQ-Z1 Arduino VAUX differential pairs in Bank 35 (base 0x00002480):
+  - A0 -> VAUX1  (E17/D18, RIOB33_X73Y143, word offset 87)
+  - A1 -> VAUX9  (E18/E19, RIOB33_X73Y139, word offset 79)
+  - A4 -> VAUX5  (J20/H20, RIOB33_X73Y115, word offset 30)
+  - A5 -> VAUX13 (G19/G20, RIOB33_X73Y113, word offset 26)
+  - A2 -> VAUX6  (K14/J14, RIOB33_X73Y109, word offset 18)
+  - A3 -> VAUX15 (K16/J16, RIOB33_X73Y101, word offset  2)
+"""
+
+import sys
+
+BANK35_VAUX_OFFSETS = (87, 79, 30, 26, 18, 2)
+ANALOG_FRAME_WORDS = (
+    (0x000024A6, (0x00004104, 0x00000000, 0x41000000, 0x00400000)),
+    (0x000024A7, (0x00000200, 0x00000082, 0x00000000, 0x20820000)),
+)
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        sys.stderr.write(f"Usage: {sys.argv[0]} INPUT.frames OUTPUT.frames\n")
+        return 2
+
+    in_path, out_path = sys.argv[1], sys.argv[2]
+    frames: dict[int, list[int]] = {}
+    with open(in_path, "r", encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if not s:
+                continue
+            fa_str, words_str = s.split(None, 1)
+            fa = int(fa_str, 16)
+            frames[fa] = [int(w, 16) for w in words_str.split(",")]
+
+    for faddr, pat in ANALOG_FRAME_WORDS:
+        if faddr not in frames:
+            frames[faddr] = [0] * 101
+        row = frames[faddr]
+        for woff in BANK35_VAUX_OFFSETS:
+            for i in range(4):
+                row[woff + i] |= pat[i]
+
+    with open(out_path, "w", encoding="utf-8") as out:
+        for fa in sorted(frames):
+            words_hex = ",".join(f"0x{w:08x}" for w in frames[fa])
+            out.write(f"0x{fa:08x} {words_hex}\n")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/main.v"
 // SPDX-License-Identifier: MIT
 `default_nettype none
@@ -3109,6 +3319,83 @@ endmodule
 `default_nettype wire
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/pynq-z1-sdr.xdc"
+# SPDX-License-Identifier: MIT
+# Digilent PYNQ-Z1 Rev.C XDC for OpenXC7 DIY SDR profile (pynq-z1-sdr.bin):
+#   - ck_a[5:0] (Y11, Y12, W11, V11, T5, U10) and Bank 35 VAUX pairs
+#     (E17/D18, E18/E19, K14/J14, K16/J16, J20/H20, G19/G20) intentionally
+#     omitted so Arduino A0..A5 feed unshunted analog signals into PS-XADC.
+#   - PMOD JA[7:0] and PMOD JB[7:0] freed for 12-bit 65 MSPS AD9226 bus.
+
+# Slide switches SW0..SW1
+set_property -dict {PACKAGE_PIN M20 IOSTANDARD LVCMOS33} [get_ports {sw[0]}]
+set_property -dict {PACKAGE_PIN M19 IOSTANDARD LVCMOS33} [get_ports {sw[1]}]
+
+# Push-buttons BTN0..BTN3
+set_property -dict {PACKAGE_PIN D19 IOSTANDARD LVCMOS33} [get_ports {btns[0]}]
+set_property -dict {PACKAGE_PIN D20 IOSTANDARD LVCMOS33} [get_ports {btns[1]}]
+set_property -dict {PACKAGE_PIN L20 IOSTANDARD LVCMOS33} [get_ports {btns[2]}]
+set_property -dict {PACKAGE_PIN L19 IOSTANDARD LVCMOS33} [get_ports {btns[3]}]
+
+# User LEDs LD0..LD3
+set_property -dict {PACKAGE_PIN R14 IOSTANDARD LVCMOS33} [get_ports {leds[0]}]
+set_property -dict {PACKAGE_PIN P14 IOSTANDARD LVCMOS33} [get_ports {leds[1]}]
+set_property -dict {PACKAGE_PIN N16 IOSTANDARD LVCMOS33} [get_ports {leds[2]}]
+set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports {leds[3]}]
+
+# ChipKIT / Arduino Shield: UART1 (D0=RX, D1=TX)
+set_property -dict {PACKAGE_PIN T14 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ck_uart_rx]
+set_property -dict {PACKAGE_PIN U12 IOSTANDARD LVCMOS33} [get_ports ck_uart_tx]
+
+# ChipKIT / Arduino Shield: Digital D2..D13 -> EMIO GPIO[16..27]
+set_property -dict {PACKAGE_PIN U13 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[0]}]
+set_property -dict {PACKAGE_PIN V13 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[1]}]
+set_property -dict {PACKAGE_PIN V15 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[2]}]
+set_property -dict {PACKAGE_PIN T15 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[3]}]
+set_property -dict {PACKAGE_PIN R16 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[4]}]
+set_property -dict {PACKAGE_PIN U17 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[5]}]
+set_property -dict {PACKAGE_PIN V17 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[6]}]
+set_property -dict {PACKAGE_PIN V18 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[7]}]
+set_property -dict {PACKAGE_PIN T16 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[8]}]
+set_property -dict {PACKAGE_PIN R17 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[9]}]
+set_property -dict {PACKAGE_PIN P18 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[10]}]
+set_property -dict {PACKAGE_PIN N17 IOSTANDARD LVCMOS33} [get_ports {ck_io_low[11]}]
+
+# ChipKIT inner header IO26..IO42 -> EMIO GPIO[34..50]
+set_property -dict {PACKAGE_PIN U5  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[0]}]
+set_property -dict {PACKAGE_PIN V5  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[1]}]
+set_property -dict {PACKAGE_PIN V6  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[2]}]
+set_property -dict {PACKAGE_PIN U7  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[3]}]
+set_property -dict {PACKAGE_PIN V7  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[4]}]
+set_property -dict {PACKAGE_PIN U8  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[5]}]
+set_property -dict {PACKAGE_PIN V8  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[6]}]
+set_property -dict {PACKAGE_PIN V10 IOSTANDARD LVCMOS33} [get_ports {ck_io_high[7]}]
+set_property -dict {PACKAGE_PIN W10 IOSTANDARD LVCMOS33} [get_ports {ck_io_high[8]}]
+set_property -dict {PACKAGE_PIN W6  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[9]}]
+set_property -dict {PACKAGE_PIN Y6  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[10]}]
+set_property -dict {PACKAGE_PIN Y7  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[11]}]
+set_property -dict {PACKAGE_PIN W8  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[12]}]
+set_property -dict {PACKAGE_PIN Y8  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[13]}]
+set_property -dict {PACKAGE_PIN W9  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[14]}]
+set_property -dict {PACKAGE_PIN Y9  IOSTANDARD LVCMOS33} [get_ports {ck_io_high[15]}]
+set_property -dict {PACKAGE_PIN Y13 IOSTANDARD LVCMOS33} [get_ports {ck_io_high[16]}]
+
+# CryptoAuth SDA -> EMIO GPIO[51]
+set_property -dict {PACKAGE_PIN J15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports crypto_sda]
+
+# ChipKIT / Arduino SPI0 header (synthesizer LO control)
+set_property -dict {PACKAGE_PIN W15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ck_miso]
+set_property -dict {PACKAGE_PIN T12 IOSTANDARD LVCMOS33} [get_ports ck_mosi]
+set_property -dict {PACKAGE_PIN H15 IOSTANDARD LVCMOS33} [get_ports ck_sck]
+set_property -dict {PACKAGE_PIN F16 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ck_ss]
+
+# ChipKIT / Arduino I2C0 (Si5351 synthesizer control) & HDMI TX DDC I2C1
+set_property -dict {PACKAGE_PIN P16 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ck_scl]
+set_property -dict {PACKAGE_PIN P15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ck_sda]
+set_property -dict {PACKAGE_PIN M17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports hdmi_tx_scl]
+set_property -dict {PACKAGE_PIN M18 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports hdmi_tx_sda]
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/pynq-z1.xdc"
 # Monochromatic LEDs, Slide Switches, and Pushbuttons
 set_property -dict { PACKAGE_PIN R14 IOSTANDARD LVCMOS33 } [get_ports {leds[0]}]
@@ -3215,6 +3502,1405 @@ set_property -dict { PACKAGE_PIN P16 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_port
 set_property -dict { PACKAGE_PIN P15 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {ck_sda}]
 set_property -dict { PACKAGE_PIN M17 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {hdmi_tx_scl}]
 set_property -dict { PACKAGE_PIN M18 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {hdmi_tx_sda}]
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/sdr_axi_ring.v"
+// SPDX-License-Identifier: MIT
+/*
+ * OpenXC7 DIY SDR Ring DMA + IEEE-1588 PHC peripheral for Zynq-7000:
+ *   - M_AXI_GP0 32-bit AXI3 slave (4 KiB window 0x4000_0000..0x4000_0FFF)
+ *   - S_AXI_HP0 64-bit AXI3 master streaming 16-beat (128-byte) INCR bursts
+ *     into reserved DDR3 ring buffer 0x1C00_0000..0x1DFF_FFFF (32 MiB)
+ *   - Hardware address clamp preventing any write outside 0x1C00_0000..0x1DFF_FFFF
+ *   - Write-response (BVALID) ordered WR_OFFSET advancement + IRQF2P[1] (SPI 30)
+ *   - 64-bit IEEE-1588 PHC nanosecond clock with Q5.27 fractional addend at 65 MHz
+ */
+`default_nettype none
+
+module sdr_axi_ring #(
+    parameter integer ID_WIDTH        = 12,
+    parameter integer DEBOUNCE_CYCLES = 65000
+) (
+    input  wire                  aclk,
+    input  wire                  ctrl_aresetn,
+    input  wire                  hp0_aresetn,
+
+    // M_AXI_GP0 32-bit AXI3 Slave (control, status, PHC)
+    input  wire [ID_WIDTH-1:0]   s_axi_awid,
+    input  wire [31:0]           s_axi_awaddr,
+    input  wire [3:0]            s_axi_awlen,
+    input  wire [1:0]            s_axi_awburst,
+    input  wire                  s_axi_awvalid,
+    output reg                   s_axi_awready,
+
+    input  wire [31:0]           s_axi_wdata,
+    input  wire [3:0]            s_axi_wstrb,
+    input  wire                  s_axi_wlast,
+    input  wire                  s_axi_wvalid,
+    output reg                   s_axi_wready,
+
+    output reg  [ID_WIDTH-1:0]   s_axi_bid,
+    output reg  [1:0]            s_axi_bresp,
+    output reg                   s_axi_bvalid,
+    input  wire                  s_axi_bready,
+
+    input  wire [ID_WIDTH-1:0]   s_axi_arid,
+    input  wire [31:0]           s_axi_araddr,
+    input  wire [3:0]            s_axi_arlen,
+    input  wire [1:0]            s_axi_arburst,
+    input  wire                  s_axi_arvalid,
+    output reg                   s_axi_arready,
+
+    output reg  [ID_WIDTH-1:0]   s_axi_rid,
+    output reg  [31:0]           s_axi_rdata,
+    output reg  [1:0]            s_axi_rresp,
+    output reg                   s_axi_rlast,
+    output reg                   s_axi_rvalid,
+    input  wire                  s_axi_rready,
+
+    // S_AXI_HP0 64-bit AXI3 Master (write-only high-throughput IQ DMA)
+    output wire [5:0]            m_axi_awid,
+    output reg  [31:0]           m_axi_awaddr,
+    output wire [3:0]            m_axi_awlen,
+    output wire [1:0]            m_axi_awsize,
+    output wire [1:0]            m_axi_awburst,
+    output wire [1:0]            m_axi_awlock,
+    output wire [3:0]            m_axi_awcache,
+    output wire [2:0]            m_axi_awprot,
+    output wire [3:0]            m_axi_awqos,
+    output reg                   m_axi_awvalid,
+    input  wire                  m_axi_awready,
+
+    output wire [5:0]            m_axi_wid,
+    output wire [63:0]           m_axi_wdata,
+    output wire [7:0]            m_axi_wstrb,
+    output wire                  m_axi_wlast,
+    output reg                   m_axi_wvalid,
+    input  wire                  m_axi_wready,
+
+    input  wire [5:0]            m_axi_bid,
+    input  wire [1:0]            m_axi_bresp,
+    input  wire                  m_axi_bvalid,
+    output wire                  m_axi_bready,
+
+    // Board status I/O & interrupt IRQF2P[1]
+    input  wire [1:0]            sw,
+    input  wire [3:0]            btns,
+    output wire [3:0]            leds,
+    output reg                   irq
+);
+    localparam [1:0] AXI_OKAY   = 2'b00;
+    localparam [1:0] AXI_DECERR = 2'b11;
+
+    // Constant S_AXI_HP0 64-bit 16-beat (128-byte) INCR burst attributes
+    assign m_axi_awid    = 6'd0;
+    assign m_axi_awlen   = 4'd15;   // 16 beats * 8 bytes = 128 bytes/burst
+    assign m_axi_awsize  = 2'b11;   // 8 bytes/beat (64-bit)
+    assign m_axi_awburst = 2'b01;   // INCR
+    assign m_axi_awlock  = 2'b00;   // Normal
+    assign m_axi_awcache = 4'b0011; // Normal Non-cacheable Bufferable
+    assign m_axi_awprot  = 3'b000;  // Secure data access to DDR3
+    assign m_axi_awqos   = 4'b0000;
+    assign m_axi_wid     = 6'd0;
+    assign m_axi_wstrb   = 8'hFF;
+    assign m_axi_bready  = 1'b1;
+
+    // 2-FF input synchronizer & debouncer for SW[1:0] and BTN[3:0]
+    wire [5:0] raw_in = {btns, sw};
+    reg  [5:0] sync_s1  = 6'd0;
+    reg  [5:0] sync_s2  = 6'd0;
+    reg  [5:0] deb_val  = 6'd0;
+    reg        deb_init = 1'b0;
+    reg [16:0] deb_cnt [0:5];
+    integer di;
+
+    always @(posedge aclk) begin
+        if (!ctrl_aresetn) begin
+            sync_s1  <= 6'd0;
+            sync_s2  <= 6'd0;
+            deb_val  <= 6'd0;
+            deb_init <= 1'b0;
+            for (di = 0; di < 6; di = di + 1)
+                deb_cnt[di] <= 17'd0;
+        end else begin
+            sync_s1 <= raw_in;
+            sync_s2 <= sync_s1;
+            if (!deb_init) begin
+                deb_val  <= sync_s2;
+                deb_init <= 1'b1;
+            end else begin
+                for (di = 0; di < 6; di = di + 1) begin
+                    if (sync_s2[di] == deb_val[di]) begin
+                        deb_cnt[di] <= 17'd0;
+                    end else if (deb_cnt[di] >= DEBOUNCE_CYCLES - 1) begin
+                        deb_val[di] <= sync_s2[di];
+                        deb_cnt[di] <= 17'd0;
+                    end else begin
+                        deb_cnt[di] <= deb_cnt[di] + 17'd1;
+                    end
+                end
+            end
+        end
+    end
+
+    // Control & status registers
+    reg        dma_enable      = 1'b0;
+    reg        dma_oneshot     = 1'b0;
+    reg        soft_reset_req  = 1'b0;
+    reg        soft_reset_pend = 1'b0;
+    reg [3:0]  led_ctrl        = 4'h0;
+    reg [31:0] clk_counter     = 32'd0;
+    reg [31:0] ring_base_reg   = 32'h1C00_0000;
+    reg [31:0] ring_mask_reg   = 32'h01FF_FF80;
+    reg [6:0]  irq_en_reg      = 7'd0;
+    reg [6:0]  irq_stat_reg    = 7'd0;
+    reg [31:0] target_bursts   = 32'd64;
+    reg [31:0] rate_div_reg    = 32'd0;
+
+    // 64-bit IEEE-1588 PHC nanosecond accumulator (Q5.27 @ 65 MHz: 15.38461538 ns = 0x7B13B13B)
+    localparam [31:0] DEFAULT_PTP_ADDEND = 32'h7B13_B13B;
+    reg [63:0] ptp_ns          = 64'd0;
+    reg [26:0] ptp_subns       = 27'd0;
+    reg [31:0] ptp_addend      = DEFAULT_PTP_ADDEND;
+    reg [31:0] ptp_hi_shadow   = 32'd0;
+    reg [31:0] ptp_set_lo      = 32'd0;
+    reg        ptp_load_req    = 1'b0;
+    reg [31:0] ptp_load_hi     = 32'd0;
+
+    wire [32:0] ptp_sum = {6'd0, ptp_subns} + {1'b0, ptp_addend};
+
+    // S_AXI_HP0 64-bit burst engine state
+    localparam [1:0] HP_IDLE    = 2'd0;
+    localparam [1:0] HP_BURST   = 2'd1;
+    localparam [1:0] HP_WAIT_B  = 2'd2;
+    localparam [1:0] HP_PACE    = 2'd3;
+
+    reg [1:0]  hp_state        = HP_IDLE;
+    reg [3:0]  beat_idx        = 4'd0;
+    reg [31:0] beat_seq        = 32'd0;
+    reg [31:0] wr_offset       = 32'd0;
+    reg [31:0] burst_count     = 32'd0;
+    reg [31:0] stride_count    = 32'd0;
+    reg [31:0] pace_cnt        = 32'd0;
+    reg        dma_done        = 1'b0;
+    reg [1:0]  last_bresp      = 2'b00;
+    reg        bresp_err       = 1'b0;
+    reg        ev_block_done   = 1'b0;
+    reg        ev_dma_err      = 1'b0;
+
+    wire [15:0] iq_i = 16'h5A00 + beat_seq[15:0];
+    wire [15:0] iq_q = 16'hA500 ^ beat_seq[15:0];
+    assign m_axi_wdata = {iq_i, iq_q, beat_seq};
+    assign m_axi_wlast = (beat_idx == 4'd15);
+
+    wire dma_busy = (hp_state != HP_IDLE) || (dma_enable && !(dma_oneshot && dma_done));
+    assign leds   = {dma_done, bresp_err, dma_busy, led_ctrl[0]};
+
+    // Hardware-enforced 32 MiB carveout clamp (bits [31:25] hardwired to 7'b0001_110 -> 0x1C00_0000..0x1DFF_FF80)
+    wire [31:0] base_off  = ring_base_reg & 32'h01FF_F000;
+    wire [31:0] safe_base = 32'h1C00_0000 | base_off;
+    wire [31:0] safe_mask = ring_mask_reg & 32'h01FF_FF80;
+    wire [31:0] clamped_awaddr = 32'h1C00_0000 | ((base_off + (wr_offset & safe_mask)) & 32'h01FF_FF80);
+
+    always @(posedge aclk) begin
+        ev_block_done <= 1'b0;
+        ev_dma_err    <= 1'b0;
+        if (soft_reset_req)
+            soft_reset_pend <= 1'b1;
+
+        if (!ctrl_aresetn || !hp0_aresetn) begin
+            hp_state        <= HP_IDLE;
+            soft_reset_pend <= 1'b0;
+            m_axi_awvalid   <= 1'b0;
+            m_axi_awaddr    <= 32'h1C00_0000;
+            m_axi_wvalid    <= 1'b0;
+            beat_idx        <= 4'd0;
+            beat_seq        <= 32'd0;
+            wr_offset       <= 32'd0;
+            burst_count     <= 32'd0;
+            stride_count    <= 32'd0;
+            pace_cnt        <= 32'd0;
+            dma_done        <= 1'b0;
+            last_bresp      <= 2'b00;
+            bresp_err       <= 1'b0;
+        end else begin
+            case (hp_state)
+                HP_IDLE: begin
+                    if (soft_reset_req || soft_reset_pend) begin
+                        soft_reset_pend <= 1'b0;
+                        beat_idx        <= 4'd0;
+                        beat_seq        <= 32'd0;
+                        wr_offset       <= 32'd0;
+                        burst_count     <= 32'd0;
+                        stride_count    <= 32'd0;
+                        pace_cnt        <= 32'd0;
+                        dma_done        <= 1'b0;
+                        last_bresp      <= 2'b00;
+                        bresp_err       <= 1'b0;
+                    end else if (dma_enable && !(dma_oneshot && dma_done)) begin
+                        m_axi_awaddr  <= clamped_awaddr;
+                        m_axi_awvalid <= 1'b1;
+                        m_axi_wvalid  <= 1'b1;
+                        beat_idx      <= 4'd0;
+                        hp_state      <= HP_BURST;
+                    end
+                end
+
+                HP_BURST: begin
+                    if (m_axi_awvalid && m_axi_awready)
+                        m_axi_awvalid <= 1'b0;
+
+                    if (m_axi_wvalid && m_axi_wready) begin
+                        beat_seq <= beat_seq + 32'd1;
+                        if (beat_idx == 4'd15) begin
+                            m_axi_wvalid <= 1'b0;
+                            hp_state     <= HP_WAIT_B;
+                        end else begin
+                            beat_idx <= beat_idx + 4'd1;
+                        end
+                    end
+                end
+
+                HP_WAIT_B: begin
+                    if (m_axi_awvalid && m_axi_awready)
+                        m_axi_awvalid <= 1'b0;
+
+                    if (m_axi_bvalid && !m_axi_awvalid) begin
+                        last_bresp  <= m_axi_bresp;
+                        wr_offset   <= (wr_offset + 32'd128) & safe_mask;
+                        burst_count <= burst_count + 32'd1;
+                        if (m_axi_bresp != 2'b00) begin
+                            bresp_err  <= 1'b1;
+                            ev_dma_err <= 1'b1;
+                        end
+
+                        if (dma_oneshot && (burst_count + 32'd1 >= target_bursts)) begin
+                            dma_done      <= 1'b1;
+                            stride_count  <= 32'd0;
+                            ev_block_done <= 1'b1;
+                            hp_state      <= HP_IDLE;
+                        end else begin
+                            if (target_bursts <= 32'd1 || (stride_count + 32'd1 >= target_bursts)) begin
+                                stride_count  <= 32'd0;
+                                ev_block_done <= 1'b1;
+                            end else begin
+                                stride_count <= stride_count + 32'd1;
+                            end
+
+                            if (rate_div_reg != 32'd0) begin
+                                pace_cnt <= rate_div_reg;
+                                hp_state <= HP_PACE;
+                            end else begin
+                                hp_state <= HP_IDLE;
+                            end
+                        end
+                    end
+                end
+
+                HP_PACE: begin
+                    if (!dma_enable || pace_cnt <= 32'd1) begin
+                        pace_cnt <= 32'd0;
+                        hp_state <= HP_IDLE;
+                    end else begin
+                        pace_cnt <= pace_cnt - 32'd1;
+                    end
+                end
+            endcase
+        end
+    end
+
+    // M_AXI_GP0 AXI3 Slave write/read FSM + PHC update
+    reg                  aw_captured = 1'b0;
+    reg [ID_WIDTH-1:0]   aw_id_q     = {ID_WIDTH{1'b0}};
+    reg [31:0]           aw_addr_q   = 32'd0;
+    reg [1:0]            aw_burst_q  = 2'b01;
+
+    reg                  r_active    = 1'b0;
+    reg [3:0]            r_beats_rem = 4'd0;
+    reg [31:0]           r_addr_q    = 32'd0;
+    reg [1:0]            r_burst_q   = 2'b01;
+    reg [3:0]            r_len_q     = 4'd0;
+
+    wire [31:0] r_wrap_mask = {26'd0, r_len_q, 2'b00};
+
+    function [31:0] apply_wstrb(
+        input [31:0] cur_val,
+        input [31:0] new_val,
+        input [3:0]  strb
+    );
+        begin
+            apply_wstrb[ 7: 0] = strb[0] ? new_val[ 7: 0] : cur_val[ 7: 0];
+            apply_wstrb[15: 8] = strb[1] ? new_val[15: 8] : cur_val[15: 8];
+            apply_wstrb[23:16] = strb[2] ? new_val[23:16] : cur_val[23:16];
+            apply_wstrb[31:24] = strb[3] ? new_val[31:24] : cur_val[31:24];
+        end
+    endfunction
+
+    function [31:0] read_reg_mux(input [3:0] word_idx);
+        begin
+            case (word_idx)
+                4'h0: read_reg_mux = 32'h5344_5231; // "SDR1"
+                4'h1: read_reg_mux = {24'd0, led_ctrl, 2'b00, dma_oneshot, dma_enable};
+                4'h2: read_reg_mux = {16'd0, deb_val[5:2], 2'b00, deb_val[1:0],
+                                      3'b000, bresp_err, last_bresp, dma_done, dma_busy};
+                4'h3: read_reg_mux = clk_counter;
+                4'h4: read_reg_mux = safe_base;
+                4'h5: read_reg_mux = safe_mask;
+                4'h6: read_reg_mux = {25'd0, irq_en_reg};
+                4'h7: read_reg_mux = {25'd0, irq_stat_reg};
+                4'h8: read_reg_mux = 32'd0;
+                4'h9: read_reg_mux = target_bursts;
+                4'hA: read_reg_mux = wr_offset;
+                4'hB: read_reg_mux = burst_count;
+                4'hC: read_reg_mux = rate_div_reg;
+                4'hD: read_reg_mux = ptp_ns[31:0];
+                4'hE: read_reg_mux = ptp_hi_shadow;
+                4'hF: read_reg_mux = ptp_addend;
+                default: read_reg_mux = 32'd0;
+            endcase
+        end
+    endfunction
+
+    wire [31:0] w_eff_addr = s_axi_awvalid && s_axi_awready ? s_axi_awaddr : aw_addr_q;
+    wire [1:0]  w_eff_brst = s_axi_awvalid && s_axi_awready ? s_axi_awburst : aw_burst_q;
+    wire        w_in_range = (w_eff_addr[31:12] == 20'h40000);
+    wire        r_in_range = (s_axi_araddr[31:12] == 20'h40000);
+    wire        r_nxt_ok   = (r_addr_q[31:12] == 20'h40000);
+
+    wire [31:0] r_next_addr =
+        (r_burst_q == 2'b00) ? r_addr_q :
+        (r_burst_q == 2'b10) ? ((r_addr_q & ~r_wrap_mask) | ((r_addr_q + 32'd4) & r_wrap_mask)) :
+                               (r_addr_q + 32'd4);
+
+    reg [6:0] next_irq_stat;
+
+    always @(posedge aclk) begin
+        soft_reset_req <= 1'b0;
+        ptp_load_req   <= 1'b0;
+
+        if (!ctrl_aresetn) begin
+            clk_counter    <= 32'd0;
+            dma_enable     <= 1'b0;
+            dma_oneshot    <= 1'b0;
+            led_ctrl       <= 4'h0;
+            ring_base_reg  <= 32'h1C00_0000;
+            ring_mask_reg  <= 32'h01FF_FF80;
+            irq_en_reg     <= 7'd0;
+            irq_stat_reg   <= 7'd0;
+            target_bursts  <= 32'd64;
+            rate_div_reg   <= 32'd0;
+            ptp_ns         <= 64'd0;
+            ptp_subns      <= 27'd0;
+            ptp_addend     <= DEFAULT_PTP_ADDEND;
+            ptp_hi_shadow  <= 32'd0;
+            ptp_set_lo     <= 32'd0;
+            irq            <= 1'b0;
+
+            aw_captured    <= 1'b0;
+            s_axi_awready  <= 1'b1;
+            s_axi_wready   <= 1'b0;
+            s_axi_bvalid   <= 1'b0;
+            s_axi_bresp    <= AXI_OKAY;
+            s_axi_bid      <= {ID_WIDTH{1'b0}};
+
+            r_active       <= 1'b0;
+            s_axi_arready  <= 1'b1;
+            s_axi_rvalid   <= 1'b0;
+            s_axi_rlast    <= 1'b0;
+            s_axi_rresp    <= AXI_OKAY;
+            s_axi_rdata    <= 32'd0;
+            s_axi_rid      <= {ID_WIDTH{1'b0}};
+        end else begin
+            clk_counter <= clk_counter + 32'd1;
+
+            if (ptp_load_req) begin
+                ptp_ns    <= {ptp_load_hi, ptp_set_lo};
+                ptp_subns <= 27'd0;
+            end else begin
+                ptp_subns <= ptp_sum[26:0];
+                ptp_ns    <= ptp_ns + {58'd0, ptp_sum[32:27]};
+            end
+
+            next_irq_stat = irq_stat_reg;
+
+            if (s_axi_awvalid && s_axi_awready) begin
+                aw_captured   <= 1'b1;
+                aw_id_q       <= s_axi_awid;
+                aw_addr_q     <= s_axi_awaddr;
+                aw_burst_q    <= s_axi_awburst;
+                s_axi_awready <= 1'b0;
+                s_axi_wready  <= 1'b1;
+            end
+
+            if (s_axi_wvalid && s_axi_wready) begin
+                if (w_in_range) begin
+                    case (w_eff_addr[5:2])
+                        4'h1: begin
+                            if (s_axi_wstrb[0]) begin
+                                dma_enable  <= s_axi_wdata[0];
+                                dma_oneshot <= s_axi_wdata[1];
+                                if (s_axi_wdata[2] && !s_axi_wdata[0])
+                                    soft_reset_req <= 1'b1;
+                                led_ctrl    <= s_axi_wdata[7:4];
+                            end
+                        end
+                        4'h4: ring_base_reg <= apply_wstrb(ring_base_reg, s_axi_wdata, s_axi_wstrb);
+                        4'h5: ring_mask_reg <= apply_wstrb(ring_mask_reg, s_axi_wdata, s_axi_wstrb);
+                        4'h6: if (s_axi_wstrb[0]) irq_en_reg <= s_axi_wdata[6:0];
+                        4'h7: if (s_axi_wstrb[0]) next_irq_stat = next_irq_stat & ~s_axi_wdata[6:0];
+                        4'h8: if (s_axi_wstrb[0]) next_irq_stat = next_irq_stat | s_axi_wdata[6:0];
+                        4'h9: target_bursts <= apply_wstrb(target_bursts, s_axi_wdata, s_axi_wstrb);
+                        4'hC: rate_div_reg  <= apply_wstrb(rate_div_reg, s_axi_wdata, s_axi_wstrb);
+                        4'hD: ptp_set_lo    <= apply_wstrb(ptp_set_lo, s_axi_wdata, s_axi_wstrb);
+                        4'hE: begin
+                            if (&s_axi_wstrb) begin
+                                ptp_load_hi  <= s_axi_wdata;
+                                ptp_load_req <= 1'b1;
+                            end
+                        end
+                        4'hF: ptp_addend    <= apply_wstrb(ptp_addend, s_axi_wdata, s_axi_wstrb);
+                        default: ;
+                    endcase
+                end
+
+                if (w_eff_brst != 2'b00)
+                    aw_addr_q <= w_eff_addr + 32'd4;
+
+                if (s_axi_wlast) begin
+                    s_axi_wready <= 1'b0;
+                    aw_captured  <= 1'b0;
+                    s_axi_bid    <= (s_axi_awvalid && s_axi_awready) ? s_axi_awid : aw_id_q;
+                    s_axi_bresp  <= w_in_range ? AXI_OKAY : AXI_DECERR;
+                    s_axi_bvalid <= 1'b1;
+                end
+            end
+
+            if (s_axi_bvalid && s_axi_bready) begin
+                s_axi_bvalid  <= 1'b0;
+                s_axi_awready <= 1'b1;
+            end
+
+            next_irq_stat = next_irq_stat | {5'd0, ev_dma_err, ev_block_done};
+            irq_stat_reg <= next_irq_stat;
+            irq          <= |(next_irq_stat & irq_en_reg);
+
+            // AXI3 Read channel (atomic latch of ptp_hi_shadow when reading 0x34)
+            if (s_axi_arvalid && s_axi_arready) begin
+                s_axi_arready <= 1'b0;
+                s_axi_rid     <= s_axi_arid;
+                s_axi_rdata   <= r_in_range ? read_reg_mux(s_axi_araddr[5:2]) : 32'd0;
+                if (r_in_range && s_axi_araddr[5:2] == 4'hD)
+                    ptp_hi_shadow <= ptp_ns[63:32];
+                s_axi_rresp   <= r_in_range ? AXI_OKAY : AXI_DECERR;
+                s_axi_rlast   <= (s_axi_arlen == 4'd0);
+                s_axi_rvalid  <= 1'b1;
+                r_len_q       <= s_axi_arlen;
+                r_burst_q     <= s_axi_arburst;
+                r_beats_rem   <= s_axi_arlen;
+                r_addr_q      <= (s_axi_arburst == 2'b00) ? s_axi_araddr : (s_axi_araddr + 32'd4);
+                r_active      <= (s_axi_arlen != 4'd0);
+            end else if (s_axi_rvalid && s_axi_rready) begin
+                if (r_active) begin
+                    s_axi_rdata <= r_nxt_ok ? read_reg_mux(r_addr_q[5:2]) : 32'd0;
+                    if (r_nxt_ok && r_addr_q[5:2] == 4'hD)
+                        ptp_hi_shadow <= ptp_ns[63:32];
+                    s_axi_rresp <= r_nxt_ok ? AXI_OKAY : AXI_DECERR;
+                    s_axi_rlast <= (r_beats_rem == 4'd1);
+                    r_addr_q    <= r_next_addr;
+                    r_beats_rem <= r_beats_rem - 4'd1;
+                    if (r_beats_rem == 4'd1)
+                        r_active <= 1'b0;
+                end else begin
+                    s_axi_rvalid  <= 1'b0;
+                    s_axi_rlast   <= 1'b0;
+                    s_axi_arready <= 1'b1;
+                end
+            end
+        end
+    end
+endmodule
+
+`default_nettype wire
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/sdr_axi_ring_tb.v"
+// SPDX-License-Identifier: MIT
+`timescale 1ns/1ps
+`default_nettype none
+
+module sdr_axi_ring_tb;
+    reg         aclk = 1'b0;
+    reg         ctrl_aresetn = 1'b0;
+    reg         hp0_aresetn  = 1'b0;
+
+    always #7.692 aclk = ~aclk; // ~65 MHz
+
+    // M_AXI_GP0 signals
+    reg  [11:0] awid = 12'd0;
+    reg  [31:0] awaddr = 32'd0;
+    reg  [3:0]  awlen = 4'd0;
+    reg  [1:0]  awburst = 2'b01;
+    reg         awvalid = 1'b0;
+    wire        awready;
+
+    reg  [31:0] wdata = 32'd0;
+    reg  [3:0]  wstrb = 4'hF;
+    reg         wlast = 1'b0;
+    reg         wvalid = 1'b0;
+    wire        wready;
+
+    wire [11:0] bid;
+    wire [1:0]  bresp;
+    wire        bvalid;
+    reg         bready = 1'b1;
+
+    reg  [11:0] arid = 12'd0;
+    reg  [31:0] araddr = 32'd0;
+    reg  [3:0]  arlen = 4'd0;
+    reg  [1:0]  arburst = 2'b01;
+    reg         arvalid = 1'b0;
+    wire        arready;
+
+    wire [11:0] rid;
+    wire [31:0] rdata;
+    wire [1:0]  rresp;
+    wire        rlast;
+    wire        rvalid;
+    reg         rready = 1'b1;
+
+    // S_AXI_HP0 64-bit signals + behavioral DDR3 slave model
+    wire [5:0]  m_awid;
+    wire [31:0] m_awaddr;
+    wire [3:0]  m_awlen;
+    wire [1:0]  m_awsize;
+    wire [1:0]  m_awburst;
+    wire [1:0]  m_awlock;
+    wire [3:0]  m_awcache;
+    wire [2:0]  m_awprot;
+    wire [3:0]  m_awqos;
+    wire        m_awvalid;
+    reg         m_awready = 1'b1;
+
+    wire [5:0]  m_wid;
+    wire [63:0] m_wdata;
+    wire [7:0]  m_wstrb;
+    wire        m_wlast;
+    wire        m_wvalid;
+    reg         m_wready = 1'b1;
+
+    reg  [5:0]  m_bid = 6'd0;
+    reg  [1:0]  m_bresp = 2'b00;
+    reg         m_bvalid = 1'b0;
+    wire        m_bready;
+
+    reg  [1:0]  sw = 2'b01;
+    reg  [3:0]  btns = 4'b0010;
+    wire [3:0]  leds;
+    wire        irq;
+
+    sdr_axi_ring #(
+        .ID_WIDTH(12),
+        .DEBOUNCE_CYCLES(4)
+    ) dut (
+        .aclk(aclk),
+        .ctrl_aresetn(ctrl_aresetn),
+        .hp0_aresetn(hp0_aresetn),
+        .s_axi_awid(awid), .s_axi_awaddr(awaddr), .s_axi_awlen(awlen),
+        .s_axi_awburst(awburst), .s_axi_awvalid(awvalid), .s_axi_awready(awready),
+        .s_axi_wdata(wdata), .s_axi_wstrb(wstrb), .s_axi_wlast(wlast),
+        .s_axi_wvalid(wvalid), .s_axi_wready(wready),
+        .s_axi_bid(bid), .s_axi_bresp(bresp), .s_axi_bvalid(bvalid), .s_axi_bready(bready),
+        .s_axi_arid(arid), .s_axi_araddr(araddr), .s_axi_arlen(arlen),
+        .s_axi_arburst(arburst), .s_axi_arvalid(arvalid), .s_axi_arready(arready),
+        .s_axi_rid(rid), .s_axi_rdata(rdata), .s_axi_rresp(rresp),
+        .s_axi_rlast(rlast), .s_axi_rvalid(rvalid), .s_axi_rready(rready),
+        .m_axi_awid(m_awid), .m_axi_awaddr(m_awaddr), .m_axi_awlen(m_awlen),
+        .m_axi_awsize(m_awsize), .m_axi_awburst(m_awburst), .m_axi_awlock(m_awlock),
+        .m_axi_awcache(m_awcache), .m_axi_awprot(m_awprot), .m_axi_awqos(m_awqos),
+        .m_axi_awvalid(m_awvalid), .m_axi_awready(m_awready),
+        .m_axi_wid(m_wid), .m_axi_wdata(m_wdata), .m_axi_wstrb(m_wstrb),
+        .m_axi_wlast(m_wlast), .m_axi_wvalid(m_wvalid), .m_axi_wready(m_wready),
+        .m_axi_bid(m_bid), .m_axi_bresp(m_bresp), .m_axi_bvalid(m_bvalid), .m_axi_bready(m_bready),
+        .sw(sw), .btns(btns), .leds(leds), .irq(irq)
+    );
+
+    // Behavioral 4 KiB slice of DDR3 @ 0x1C00_0000
+    reg [63:0] ddr_mem [0:511];
+    reg [31:0] cur_awaddr = 32'd0;
+    reg [3:0]  cur_beat   = 4'd0;
+
+    wire [31:0] eff_awaddr = (m_awvalid && m_awready) ? m_awaddr : cur_awaddr;
+    wire [3:0]  eff_beat   = (m_awvalid && m_awready) ? 4'd0     : cur_beat;
+
+    always @(posedge aclk) begin
+        if (m_bvalid && m_bready)
+            m_bvalid <= 1'b0;
+
+        if (m_awvalid && m_awready) begin
+            if (m_awaddr < 32'h1C00_0000 || m_awaddr >= 32'h1E00_0000)
+                $fatal(1, "S_AXI_HP0 address escaped 32 MiB carveout: %h", m_awaddr);
+            if (m_awsize !== 2'b11 || m_awlen !== 4'd15)
+                $fatal(1, "Unexpected AWSIZE=%b AWLEN=%0d", m_awsize, m_awlen);
+            cur_awaddr <= m_awaddr;
+            cur_beat   <= 4'd0;
+        end
+
+        if (m_wvalid && m_wready) begin
+            ddr_mem[(((eff_awaddr - 32'h1C00_0000) >> 3) + eff_beat) & 9'h1FF] <= m_wdata;
+            if (m_wlast) begin
+                if (eff_beat !== 4'd15)
+                    $fatal(1, "WLAST asserted on beat %0d instead of 15", eff_beat);
+                m_bresp  <= 2'b00;
+                m_bvalid <= 1'b1;
+                cur_beat <= 4'd0;
+            end else begin
+                cur_beat <= eff_beat + 4'd1;
+            end
+        end
+    end
+
+    task axi_write(input [31:0] addr, input [31:0] data);
+        begin
+            @(posedge aclk);
+            awid <= 12'h1; awaddr <= addr; awlen <= 4'd0; awburst <= 2'b01; awvalid <= 1'b1;
+            wdata <= data; wstrb <= 4'hF; wlast <= 1'b1; wvalid <= 1'b1;
+            while (!awready) @(posedge aclk);
+            @(posedge aclk);
+            awvalid <= 1'b0;
+            while (!wready) @(posedge aclk);
+            @(posedge aclk);
+            wvalid <= 1'b0; wlast <= 1'b0;
+            while (!bvalid) @(posedge aclk);
+            @(posedge aclk);
+        end
+    endtask
+
+    task axi_read(input [31:0] addr, output [31:0] data);
+        begin
+            @(posedge aclk);
+            arid <= 12'h2; araddr <= addr; arlen <= 4'd0; arburst <= 2'b01; arvalid <= 1'b1;
+            while (!arready) @(posedge aclk);
+            @(posedge aclk);
+            arvalid <= 1'b0;
+            while (!rvalid) @(posedge aclk);
+            data = rdata;
+            @(posedge aclk);
+        end
+    endtask
+
+    reg [31:0] v, t0, t1;
+    integer i;
+    initial begin
+        repeat (5) @(posedge aclk);
+        ctrl_aresetn <= 1'b1;
+        hp0_aresetn  <= 1'b1;
+        repeat (5) @(posedge aclk);
+
+        // 1. Check ID_REG = "SDR1" (0x53445231)
+        axi_read(32'h4000_0000, v);
+        if (v !== 32'h5344_5231) $fatal(1, "Unexpected ID_REG: %h", v);
+
+        // 2. Verify hardware address clamp rejects rogue RING_BASE outside 0x1C00_0000..0x1DFF_FFFF
+        axi_write(32'h4000_0010, 32'h0010_0000);
+        axi_read(32'h4000_0010, v);
+        if (v !== 32'h1C10_0000) $fatal(1, "Hardware base clamp failed: %h", v);
+        axi_write(32'h4000_0010, 32'h1C00_0000);
+        axi_write(32'h4000_0014, 32'h0000_0180); // 512 B wrap (4 bursts) for wrap test
+
+        // 3. Verify 64-bit PHC nanosecond clock advances ~15.38 ns/cycle
+        axi_read(32'h4000_0034, t0);
+        repeat (65) @(posedge aclk);
+        axi_read(32'h4000_0034, t1);
+        if ((t1 - t0) < 32'd980 || (t1 - t0) > 32'd1100)
+            $fatal(1, "PHC 65-cycle delta out of range (~1000 ns): %0d", t1 - t0);
+
+        // 4. Run ONE_SHOT transfer of 6 bursts (768 bytes, wraps 512 B ring -> wr_offset = 256)
+        axi_write(32'h4000_0024, 32'd6);          // TARGET_BURSTS = 6
+        axi_write(32'h4000_0018, 32'h0000_0001);  // IRQ_EN = BLOCK_DONE
+        axi_write(32'h4000_0004, 32'h0000_0003);  // DMA_ENABLE | ONE_SHOT
+
+        while (irq !== 1'b1) @(posedge aclk);
+
+        axi_read(32'h4000_002C, v);
+        if (v !== 32'd6) $fatal(1, "Expected BURST_COUNT=6, got %0d", v);
+        axi_read(32'h4000_0028, v);
+        if (v !== 32'd256) $fatal(1, "Expected wrapped WR_OFFSET=256, got %0d", v);
+
+        // Verify wrapped beats 64..95 landed at ddr_mem[0..31] and beats 32..63 at ddr_mem[32..63]
+        for (i = 0; i < 32; i = i + 1) begin
+            if (ddr_mem[i] !== {16'(16'h5A00 + 64 + i), 16'(16'hA500 ^ (64 + i)), 32'(64 + i)})
+                $fatal(1, "DDR ring wrap mismatch at word %0d: %h", i, ddr_mem[i]);
+            if (ddr_mem[32 + i] !== {16'(16'h5A00 + 32 + i), 16'(16'hA500 ^ (32 + i)), 32'(32 + i)})
+                $fatal(1, "DDR ring upper half mismatch at word %0d: %h", 32 + i, ddr_mem[32 + i]);
+        end
+
+        // Clear W1C IRQ -> irq must deassert
+        axi_write(32'h4000_001C, 32'h0000_0001);
+        repeat (2) @(posedge aclk);
+        if (irq !== 1'b0) $fatal(1, "IRQ did not deassert after W1C");
+
+        // 5. Verify high RING_BASE (0x1DFF_F000) + large mask NEVER escapes 0x1C00_0000..0x1DFF_FFFF
+        axi_write(32'h4000_0004, 32'h0000_0004);  // SOFT_RESET in HP_IDLE
+        axi_write(32'h4000_0010, 32'h1DFF_F000);  // 4 KiB below top of 32 MiB carveout
+        axi_write(32'h4000_0014, 32'h01FF_FF80);  // Full 32 MiB mask -> crosses 0x1E00_0000 unless clamped!
+        axi_write(32'h4000_0024, 32'd40);         // 40 * 128 B = 5120 B (> 4096 B, wraps at 0x1E00_0000 -> 0x1C00_0000!)
+        axi_write(32'h4000_0004, 32'h0000_0003);  // DMA_ENABLE | ONE_SHOT
+        while (irq !== 1'b1) @(posedge aclk);
+        axi_write(32'h4000_001C, 32'h0000_0001);
+
+        $display("PASS: sdr_axi_ring 64-bit S_AXI_HP0 DMA + hardware clamp + PHC + IRQ_F2P[1] verified");
+        $finish;
+    end
+endmodule
+
+`default_nettype wire
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/files/sdr_main.v"
+// SPDX-License-Identifier: MIT
+/*
+ * Top-level OpenXC7 DIY SDR FPGA design for Digilent PYNQ-Z1:
+ *   - Excludes ck_a[5:0] (Y11, Y12, W11, V11, T5, U10) and Bank 35 VAUX pairs
+ *     so Arduino A0..A5 feed unshunted analog signals into PS-XADC (VAUX1/9/6/15/5/13)
+ *   - Frees PMOD JA[7:0] and PMOD JB[7:0] for 12-bit 65 MSPS AD9226 parallel bus
+ *   - Routes EMIO SPI0, I2C0, I2C1, UART1, CK_IO2..13, CK_IO26..42, CRYPTO_SDA
+ *   - Clocks sdr_axi_ring from FCLKCLK[1] (65 MHz), drives S_AXI_HP0 (64-bit)
+ *     and IRQF2P[1] (GIC SPI 30), and explicitly binds all 325 PS7 inputs.
+ */
+`default_nettype none
+
+module sdr_main (
+    input  wire [1:0]  sw,
+    input  wire [3:0]  btns,
+    output wire [3:0]  leds,
+    input  wire        ck_uart_rx,
+    output wire        ck_uart_tx,
+    inout  wire [11:0] ck_io_low,
+    inout  wire [16:0] ck_io_high,
+    inout  wire        crypto_sda,
+    inout  wire        ck_sck,
+    inout  wire        ck_mosi,
+    inout  wire        ck_miso,
+    inout  wire        ck_ss,
+    inout  wire        ck_scl,
+    inout  wire        ck_sda,
+    inout  wire        hdmi_tx_scl,
+    inout  wire        hdmi_tx_sda
+);
+    wire [3:0] fclk_unbuf;
+    wire [3:0] fclk_resetn;
+    wire       sdr_clk;
+
+    // FCLKCLK[1] = 65.000000 MHz (ARMPLL 1300 MHz / 20 configured by pynq-sdr-ring.ko)
+    BUFG fclk1_bufg (
+        .I(fclk_unbuf[1]),
+        .O(sdr_clk)
+    );
+
+    wire        gp0_aresetn;
+    wire [11:0] gp0_awid;
+    wire [31:0] gp0_awaddr;
+    wire [3:0]  gp0_awlen;
+    wire [1:0]  gp0_awburst;
+    wire        gp0_awvalid;
+    wire        gp0_awready;
+
+    wire [31:0] gp0_wdata;
+    wire [3:0]  gp0_wstrb;
+    wire        gp0_wlast;
+    wire        gp0_wvalid;
+    wire        gp0_wready;
+
+    wire [11:0] gp0_bid;
+    wire [1:0]  gp0_bresp;
+    wire        gp0_bvalid;
+    wire        gp0_bready;
+
+    wire [11:0] gp0_arid;
+    wire [31:0] gp0_araddr;
+    wire [3:0]  gp0_arlen;
+    wire [1:0]  gp0_arburst;
+    wire        gp0_arvalid;
+    wire        gp0_arready;
+
+    wire [11:0] gp0_rid;
+    wire [31:0] gp0_rdata;
+    wire [1:0]  gp0_rresp;
+    wire        gp0_rlast;
+    wire        gp0_rvalid;
+    wire        gp0_rready;
+
+    wire        hp0_aresetn;
+    wire [5:0]  hp0_awid;
+    wire [31:0] hp0_awaddr;
+    wire [3:0]  hp0_awlen;
+    wire [1:0]  hp0_awsize;
+    wire [1:0]  hp0_awburst;
+    wire [1:0]  hp0_awlock;
+    wire [3:0]  hp0_awcache;
+    wire [2:0]  hp0_awprot;
+    wire [3:0]  hp0_awqos;
+    wire        hp0_awvalid;
+    wire        hp0_awready;
+
+    wire [5:0]  hp0_wid;
+    wire [63:0] hp0_wdata;
+    wire [7:0]  hp0_wstrb;
+    wire        hp0_wlast;
+    wire        hp0_wvalid;
+    wire        hp0_wready;
+
+    wire [5:0]  hp0_bid;
+    wire [1:0]  hp0_bresp;
+    wire        hp0_bvalid;
+    wire        hp0_bready;
+
+    wire        sdr_irq_f2p1;
+
+    // Synchronize resets to sdr_clk (FCLK1 = 65 MHz)
+    reg [1:0] ctrl_rstn_sync = 2'b00;
+    wire raw_ctrl_rstn = fclk_resetn[1] & gp0_aresetn;
+    always @(posedge sdr_clk or negedge raw_ctrl_rstn) begin
+        if (!raw_ctrl_rstn)
+            ctrl_rstn_sync <= 2'b00;
+        else
+            ctrl_rstn_sync <= {ctrl_rstn_sync[0], 1'b1};
+    end
+
+    reg [1:0] hp0_rstn_sync = 2'b00;
+    wire raw_hp0_rstn = fclk_resetn[1] & hp0_aresetn;
+    always @(posedge sdr_clk or negedge raw_hp0_rstn) begin
+        if (!raw_hp0_rstn)
+            hp0_rstn_sync <= 2'b00;
+        else
+            hp0_rstn_sync <= {hp0_rstn_sync[0], 1'b1};
+    end
+
+    sdr_axi_ring #(
+        .ID_WIDTH(12),
+        .DEBOUNCE_CYCLES(65000)
+    ) u_sdr_axi_ring (
+        .aclk(sdr_clk),
+        .ctrl_aresetn(ctrl_rstn_sync[1]),
+        .hp0_aresetn(hp0_rstn_sync[1]),
+
+        .s_axi_awid(gp0_awid),
+        .s_axi_awaddr(gp0_awaddr),
+        .s_axi_awlen(gp0_awlen),
+        .s_axi_awburst(gp0_awburst),
+        .s_axi_awvalid(gp0_awvalid),
+        .s_axi_awready(gp0_awready),
+
+        .s_axi_wdata(gp0_wdata),
+        .s_axi_wstrb(gp0_wstrb),
+        .s_axi_wlast(gp0_wlast),
+        .s_axi_wvalid(gp0_wvalid),
+        .s_axi_wready(gp0_wready),
+
+        .s_axi_bid(gp0_bid),
+        .s_axi_bresp(gp0_bresp),
+        .s_axi_bvalid(gp0_bvalid),
+        .s_axi_bready(gp0_bready),
+
+        .s_axi_arid(gp0_arid),
+        .s_axi_araddr(gp0_araddr),
+        .s_axi_arlen(gp0_arlen),
+        .s_axi_arburst(gp0_arburst),
+        .s_axi_arvalid(gp0_arvalid),
+        .s_axi_arready(gp0_arready),
+
+        .s_axi_rid(gp0_rid),
+        .s_axi_rdata(gp0_rdata),
+        .s_axi_rresp(gp0_rresp),
+        .s_axi_rlast(gp0_rlast),
+        .s_axi_rvalid(gp0_rvalid),
+        .s_axi_rready(gp0_rready),
+
+        .m_axi_awid(hp0_awid),
+        .m_axi_awaddr(hp0_awaddr),
+        .m_axi_awlen(hp0_awlen),
+        .m_axi_awsize(hp0_awsize),
+        .m_axi_awburst(hp0_awburst),
+        .m_axi_awlock(hp0_awlock),
+        .m_axi_awcache(hp0_awcache),
+        .m_axi_awprot(hp0_awprot),
+        .m_axi_awqos(hp0_awqos),
+        .m_axi_awvalid(hp0_awvalid),
+        .m_axi_awready(hp0_awready),
+
+        .m_axi_wid(hp0_wid),
+        .m_axi_wdata(hp0_wdata),
+        .m_axi_wstrb(hp0_wstrb),
+        .m_axi_wlast(hp0_wlast),
+        .m_axi_wvalid(hp0_wvalid),
+        .m_axi_wready(hp0_wready),
+
+        .m_axi_bid(hp0_bid),
+        .m_axi_bresp(hp0_bresp),
+        .m_axi_bvalid(hp0_bvalid),
+        .m_axi_bready(hp0_bready),
+
+        .sw(sw),
+        .btns(btns),
+        .leds(leds),
+        .irq(sdr_irq_f2p1)
+    );
+
+    /*
+     * EMIO GPIO alignment preserving base DTS gpio-line-names indices:
+     *   EMIO[15:0]  (JA0..7, JB0..7) : freed for AD9226 12-bit ADC bus (tied 0)
+     *   EMIO[27:16] (CK_IO2..13)     : active IOBUFs
+     *   EMIO[33:28] (CK_A0..5)       : freed so Bank 13 digital pads do NOT shunt Bank 35 VAUX!
+     *   EMIO[50:34] (CK_IO26..42)    : active IOBUFs
+     *   EMIO[51]    (CRYPTO_SDA)     : active IOBUF
+     */
+    wire [63:0] emio_gpio_o;
+    wire [63:0] emio_gpio_tn;
+    wire [11:0] emio_ck_low_i;
+    wire [16:0] emio_ck_high_i;
+    wire        emio_crypto_i;
+    wire [63:0] emio_gpio_i = {
+        12'b0,
+        emio_crypto_i,
+        emio_ck_high_i,
+        6'b0,
+        emio_ck_low_i,
+        16'b0
+    };
+
+    genvar gi;
+    generate
+        for (gi = 0; gi < 12; gi = gi + 1) begin : gen_ck_low
+            IOBUF u_iobuf_ck_low (
+                .I(emio_gpio_o[16 + gi]),
+                .O(emio_ck_low_i[gi]),
+                .T(~emio_gpio_tn[16 + gi]),
+                .IO(ck_io_low[gi])
+            );
+        end
+        for (gi = 0; gi < 17; gi = gi + 1) begin : gen_ck_high
+            IOBUF u_iobuf_ck_high (
+                .I(emio_gpio_o[34 + gi]),
+                .O(emio_ck_high_i[gi]),
+                .T(~emio_gpio_tn[34 + gi]),
+                .IO(ck_io_high[gi])
+            );
+        end
+    endgenerate
+    IOBUF u_iobuf_crypto (
+        .I(emio_gpio_o[51]),
+        .O(emio_crypto_i),
+        .T(~emio_gpio_tn[51]),
+        .IO(crypto_sda)
+    );
+
+    wire i2c0_sclo, i2c0_scltn, i2c0_scli;
+    wire i2c0_sdao, i2c0_sdatn, i2c0_sdai;
+    IOBUF u_iobuf_i2c0_scl (.I(i2c0_sclo), .O(i2c0_scli), .T(~i2c0_scltn), .IO(ck_scl));
+    IOBUF u_iobuf_i2c0_sda (.I(i2c0_sdao), .O(i2c0_sdai), .T(~i2c0_sdatn), .IO(ck_sda));
+
+    wire i2c1_sclo, i2c1_scltn, i2c1_scli;
+    wire i2c1_sdao, i2c1_sdatn, i2c1_sdai;
+    IOBUF u_iobuf_i2c1_scl (.I(i2c1_sclo), .O(i2c1_scli), .T(~i2c1_scltn), .IO(hdmi_tx_scl));
+    IOBUF u_iobuf_i2c1_sda (.I(i2c1_sdao), .O(i2c1_sdai), .T(~i2c1_sdatn), .IO(hdmi_tx_sda));
+
+    wire        spi0_sclko, spi0_sclktn, spi0_sclki;
+    wire        spi0_mo,    spi0_motn,   spi0_si;
+    wire        spi0_so,    spi0_stn,    spi0_mi;
+    wire [2:0]  spi0_sson;
+    wire        spi0_ssntn;
+    wire        spi0_ss_unused;
+    IOBUF u_iobuf_spi0_sck  (.I(spi0_sclko),   .O(spi0_sclki),     .T(~spi0_sclktn), .IO(ck_sck));
+    IOBUF u_iobuf_spi0_mosi (.I(spi0_mo),      .O(spi0_si),        .T(~spi0_motn),   .IO(ck_mosi));
+    IOBUF u_iobuf_spi0_miso (.I(spi0_so),      .O(spi0_mi),        .T(~spi0_stn),    .IO(ck_miso));
+    IOBUF u_iobuf_spi0_ss0  (.I(spi0_sson[0]), .O(spi0_ss_unused), .T(~spi0_ssntn),  .IO(ck_ss));
+
+    /*
+     * Hard Zynq-7000 PS7 macro with all 325 inputs explicitly bound:
+     *   - MAXIGP0 clocked by sdr_clk (FCLK1 = 65 MHz)
+     *   - SAXIHP0 clocked by sdr_clk (FCLK1 = 65 MHz, 64-bit write bursts)
+     *   - IRQF2P = {18'b0, sdr_irq_f2p1, 1'b0} -> IRQF2P[1] = GIC SPI 30 (ID 62)
+     */
+    (* keep *) PS7 ps7_i (
+        .FCLKCLK(fclk_unbuf),
+        .FCLKRESETN(fclk_resetn),
+
+        // M_AXI_GP0
+        .MAXIGP0ARESETN(gp0_aresetn),
+        .MAXIGP0AWID(gp0_awid),
+        .MAXIGP0AWADDR(gp0_awaddr),
+        .MAXIGP0AWLEN(gp0_awlen),
+        .MAXIGP0AWBURST(gp0_awburst),
+        .MAXIGP0AWVALID(gp0_awvalid),
+        .MAXIGP0WDATA(gp0_wdata),
+        .MAXIGP0WSTRB(gp0_wstrb),
+        .MAXIGP0WLAST(gp0_wlast),
+        .MAXIGP0WVALID(gp0_wvalid),
+        .MAXIGP0BREADY(gp0_bready),
+        .MAXIGP0ARID(gp0_arid),
+        .MAXIGP0ARADDR(gp0_araddr),
+        .MAXIGP0ARLEN(gp0_arlen),
+        .MAXIGP0ARBURST(gp0_arburst),
+        .MAXIGP0ARVALID(gp0_arvalid),
+        .MAXIGP0RREADY(gp0_rready),
+        .MAXIGP0ACLK(sdr_clk),
+        .MAXIGP0AWREADY(gp0_awready),
+        .MAXIGP0WREADY(gp0_wready),
+        .MAXIGP0BID(gp0_bid),
+        .MAXIGP0BRESP(gp0_bresp),
+        .MAXIGP0BVALID(gp0_bvalid),
+        .MAXIGP0ARREADY(gp0_arready),
+        .MAXIGP0RID(gp0_rid),
+        .MAXIGP0RDATA(gp0_rdata),
+        .MAXIGP0RRESP(gp0_rresp),
+        .MAXIGP0RLAST(gp0_rlast),
+        .MAXIGP0RVALID(gp0_rvalid),
+
+        // S_AXI_HP0 (64-bit IQ ring DMA master -> PS DDR3 @ 0x1C00_0000)
+        .SAXIHP0ACLK(sdr_clk),
+        .SAXIHP0ARESETN(hp0_aresetn),
+        .SAXIHP0AWID(hp0_awid),
+        .SAXIHP0AWADDR(hp0_awaddr),
+        .SAXIHP0AWLEN(hp0_awlen),
+        .SAXIHP0AWSIZE(hp0_awsize),
+        .SAXIHP0AWBURST(hp0_awburst),
+        .SAXIHP0AWLOCK(hp0_awlock),
+        .SAXIHP0AWCACHE(hp0_awcache),
+        .SAXIHP0AWPROT(hp0_awprot),
+        .SAXIHP0AWQOS(hp0_awqos),
+        .SAXIHP0AWVALID(hp0_awvalid),
+        .SAXIHP0AWREADY(hp0_awready),
+        .SAXIHP0WID(hp0_wid),
+        .SAXIHP0WDATA(hp0_wdata),
+        .SAXIHP0WSTRB(hp0_wstrb),
+        .SAXIHP0WLAST(hp0_wlast),
+        .SAXIHP0WVALID(hp0_wvalid),
+        .SAXIHP0WREADY(hp0_wready),
+        .SAXIHP0BID(hp0_bid),
+        .SAXIHP0BRESP(hp0_bresp),
+        .SAXIHP0BVALID(hp0_bvalid),
+        .SAXIHP0BREADY(hp0_bready),
+        .SAXIHP0ARADDR(32'b0),
+        .SAXIHP0ARBURST(2'b0),
+        .SAXIHP0ARCACHE(4'b0),
+        .SAXIHP0ARID(6'b0),
+        .SAXIHP0ARLEN(4'b0),
+        .SAXIHP0ARLOCK(2'b0),
+        .SAXIHP0ARPROT(3'b0),
+        .SAXIHP0ARQOS(4'b0),
+        .SAXIHP0ARSIZE(2'b0),
+        .SAXIHP0ARVALID(1'b0),
+        .SAXIHP0RDISSUECAP1EN(1'b0),
+        .SAXIHP0RREADY(1'b0),
+        .SAXIHP0WRISSUECAP1EN(1'b0),
+
+        // Explicit zero tie-offs on all remaining PS7 inputs (325/325 bound)
+        .DDRARB(4'b0),
+        .DMA0ACLK(1'b0),
+        .DMA0DAREADY(1'b0),
+        .DMA0DRLAST(1'b0),
+        .DMA0DRTYPE(2'b0),
+        .DMA0DRVALID(1'b0),
+        .DMA1ACLK(1'b0),
+        .DMA1DAREADY(1'b0),
+        .DMA1DRLAST(1'b0),
+        .DMA1DRTYPE(2'b0),
+        .DMA1DRVALID(1'b0),
+        .DMA2ACLK(1'b0),
+        .DMA2DAREADY(1'b0),
+        .DMA2DRLAST(1'b0),
+        .DMA2DRTYPE(2'b0),
+        .DMA2DRVALID(1'b0),
+        .DMA3ACLK(1'b0),
+        .DMA3DAREADY(1'b0),
+        .DMA3DRLAST(1'b0),
+        .DMA3DRTYPE(2'b0),
+        .DMA3DRVALID(1'b0),
+        .EMIOCAN0PHYRX(1'b0),
+        .EMIOCAN1PHYRX(1'b0),
+        .EMIOENET0EXTINTIN(1'b0),
+        .EMIOENET0GMIICOL(1'b0),
+        .EMIOENET0GMIICRS(1'b0),
+        .EMIOENET0GMIIRXCLK(1'b0),
+        .EMIOENET0GMIIRXD(8'b0),
+        .EMIOENET0GMIIRXDV(1'b0),
+        .EMIOENET0GMIIRXER(1'b0),
+        .EMIOENET0GMIITXCLK(1'b0),
+        .EMIOENET0MDIOI(1'b0),
+        .EMIOENET1EXTINTIN(1'b0),
+        .EMIOENET1GMIICOL(1'b0),
+        .EMIOENET1GMIICRS(1'b0),
+        .EMIOENET1GMIIRXCLK(1'b0),
+        .EMIOENET1GMIIRXD(8'b0),
+        .EMIOENET1GMIIRXDV(1'b0),
+        .EMIOENET1GMIIRXER(1'b0),
+        .EMIOENET1GMIITXCLK(1'b0),
+        .EMIOENET1MDIOI(1'b0),
+        .EMIOGPIOO(emio_gpio_o),
+        .EMIOGPIOTN(emio_gpio_tn),
+        .EMIOGPIOI(emio_gpio_i),
+        .EMIOI2C0SCLO(i2c0_sclo),
+        .EMIOI2C0SCLTN(i2c0_scltn),
+        .EMIOI2C0SDAO(i2c0_sdao),
+        .EMIOI2C0SDATN(i2c0_sdatn),
+        .EMIOI2C0SCLI(i2c0_scli),
+        .EMIOI2C0SDAI(i2c0_sdai),
+        .EMIOI2C1SCLO(i2c1_sclo),
+        .EMIOI2C1SCLTN(i2c1_scltn),
+        .EMIOI2C1SDAO(i2c1_sdao),
+        .EMIOI2C1SDATN(i2c1_sdatn),
+        .EMIOI2C1SCLI(i2c1_scli),
+        .EMIOI2C1SDAI(i2c1_sdai),
+        .EMIOPJTAGTCK(1'b0),
+        .EMIOPJTAGTDI(1'b0),
+        .EMIOPJTAGTMS(1'b0),
+        .EMIOSDIO0CDN(1'b0),
+        .EMIOSDIO0CLKFB(1'b0),
+        .EMIOSDIO0CMDI(1'b0),
+        .EMIOSDIO0DATAI(4'b0),
+        .EMIOSDIO0WP(1'b0),
+        .EMIOSDIO1CDN(1'b0),
+        .EMIOSDIO1CLKFB(1'b0),
+        .EMIOSDIO1CMDI(1'b0),
+        .EMIOSDIO1DATAI(4'b0),
+        .EMIOSDIO1WP(1'b0),
+        .EMIOSPI0MO(spi0_mo),
+        .EMIOSPI0MOTN(spi0_motn),
+        .EMIOSPI0SCLKO(spi0_sclko),
+        .EMIOSPI0SCLKTN(spi0_sclktn),
+        .EMIOSPI0SO(spi0_so),
+        .EMIOSPI0STN(spi0_stn),
+        .EMIOSPI0SSON(spi0_sson),
+        .EMIOSPI0SSNTN(spi0_ssntn),
+        .EMIOSPI0MI(spi0_mi),
+        .EMIOSPI0SCLKI(spi0_sclki),
+        .EMIOSPI0SI(spi0_si),
+        .EMIOSPI0SSIN(1'b1),
+        .EMIOSPI1MI(1'b0),
+        .EMIOSPI1SCLKI(1'b0),
+        .EMIOSPI1SI(1'b0),
+        .EMIOSPI1SSIN(1'b1),
+        .EMIOSRAMINTIN(1'b0),
+        .EMIOTRACECLK(1'b0),
+        .EMIOTTC0CLKI(3'b0),
+        .EMIOTTC1CLKI(3'b0),
+        .EMIOUART0CTSN(1'b0),
+        .EMIOUART0DCDN(1'b0),
+        .EMIOUART0DSRN(1'b0),
+        .EMIOUART0RIN(1'b0),
+        .EMIOUART0RX(1'b0),
+        .EMIOUART1TX(ck_uart_tx),
+        .EMIOUART1CTSN(1'b0),
+        .EMIOUART1DCDN(1'b0),
+        .EMIOUART1DSRN(1'b0),
+        .EMIOUART1RIN(1'b0),
+        .EMIOUART1RX(ck_uart_rx),
+        .EMIOUSB0VBUSPWRFAULT(1'b0),
+        .EMIOUSB1VBUSPWRFAULT(1'b0),
+        .EMIOWDTCLKI(1'b0),
+        .EVENTEVENTI(1'b0),
+        .FCLKCLKTRIGN(4'b0),
+        .FPGAIDLEN(1'b0),
+        .FTMDTRACEINATID(4'b0),
+        .FTMDTRACEINCLOCK(1'b0),
+        .FTMDTRACEINDATA(32'b0),
+        .FTMDTRACEINVALID(1'b0),
+        .FTMTF2PDEBUG(32'b0),
+        .FTMTF2PTRIG(4'b0),
+        .FTMTP2FTRIGACK(4'b0),
+        .IRQF2P({18'b0, sdr_irq_f2p1, 1'b0}),
+        .MAXIGP1ACLK(1'b0),
+        .MAXIGP1ARREADY(1'b0),
+        .MAXIGP1AWREADY(1'b0),
+        .MAXIGP1BID(12'b0),
+        .MAXIGP1BRESP(2'b0),
+        .MAXIGP1BVALID(1'b0),
+        .MAXIGP1RDATA(32'b0),
+        .MAXIGP1RID(12'b0),
+        .MAXIGP1RLAST(1'b0),
+        .MAXIGP1RRESP(2'b0),
+        .MAXIGP1RVALID(1'b0),
+        .MAXIGP1WREADY(1'b0),
+        .SAXIACPACLK(1'b0),
+        .SAXIACPARADDR(32'b0),
+        .SAXIACPARBURST(2'b0),
+        .SAXIACPARCACHE(4'b0),
+        .SAXIACPARID(3'b0),
+        .SAXIACPARLEN(4'b0),
+        .SAXIACPARLOCK(2'b0),
+        .SAXIACPARPROT(3'b0),
+        .SAXIACPARQOS(4'b0),
+        .SAXIACPARSIZE(2'b0),
+        .SAXIACPARUSER(5'b0),
+        .SAXIACPARVALID(1'b0),
+        .SAXIACPAWADDR(32'b0),
+        .SAXIACPAWBURST(2'b0),
+        .SAXIACPAWCACHE(4'b0),
+        .SAXIACPAWID(3'b0),
+        .SAXIACPAWLEN(4'b0),
+        .SAXIACPAWLOCK(2'b0),
+        .SAXIACPAWPROT(3'b0),
+        .SAXIACPAWQOS(4'b0),
+        .SAXIACPAWSIZE(2'b0),
+        .SAXIACPAWUSER(5'b0),
+        .SAXIACPAWVALID(1'b0),
+        .SAXIACPBREADY(1'b0),
+        .SAXIACPRREADY(1'b0),
+        .SAXIACPWDATA(64'b0),
+        .SAXIACPWID(3'b0),
+        .SAXIACPWLAST(1'b0),
+        .SAXIACPWSTRB(8'b0),
+        .SAXIACPWVALID(1'b0),
+        .SAXIGP0ACLK(1'b0),
+        .SAXIGP0ARADDR(32'b0),
+        .SAXIGP0ARBURST(2'b0),
+        .SAXIGP0ARCACHE(4'b0),
+        .SAXIGP0ARID(6'b0),
+        .SAXIGP0ARLEN(4'b0),
+        .SAXIGP0ARLOCK(2'b0),
+        .SAXIGP0ARPROT(3'b0),
+        .SAXIGP0ARQOS(4'b0),
+        .SAXIGP0ARSIZE(2'b0),
+        .SAXIGP0ARVALID(1'b0),
+        .SAXIGP0AWADDR(32'b0),
+        .SAXIGP0AWBURST(2'b0),
+        .SAXIGP0AWCACHE(4'b0),
+        .SAXIGP0AWID(6'b0),
+        .SAXIGP0AWLEN(4'b0),
+        .SAXIGP0AWLOCK(2'b0),
+        .SAXIGP0AWPROT(3'b0),
+        .SAXIGP0AWQOS(4'b0),
+        .SAXIGP0AWSIZE(2'b0),
+        .SAXIGP0AWVALID(1'b0),
+        .SAXIGP0BREADY(1'b0),
+        .SAXIGP0RREADY(1'b0),
+        .SAXIGP0WDATA(32'b0),
+        .SAXIGP0WID(6'b0),
+        .SAXIGP0WLAST(1'b0),
+        .SAXIGP0WSTRB(4'b0),
+        .SAXIGP0WVALID(1'b0),
+        .SAXIGP1ACLK(1'b0),
+        .SAXIGP1ARADDR(32'b0),
+        .SAXIGP1ARBURST(2'b0),
+        .SAXIGP1ARCACHE(4'b0),
+        .SAXIGP1ARID(6'b0),
+        .SAXIGP1ARLEN(4'b0),
+        .SAXIGP1ARLOCK(2'b0),
+        .SAXIGP1ARPROT(3'b0),
+        .SAXIGP1ARQOS(4'b0),
+        .SAXIGP1ARSIZE(2'b0),
+        .SAXIGP1ARVALID(1'b0),
+        .SAXIGP1AWADDR(32'b0),
+        .SAXIGP1AWBURST(2'b0),
+        .SAXIGP1AWCACHE(4'b0),
+        .SAXIGP1AWID(6'b0),
+        .SAXIGP1AWLEN(4'b0),
+        .SAXIGP1AWLOCK(2'b0),
+        .SAXIGP1AWPROT(3'b0),
+        .SAXIGP1AWQOS(4'b0),
+        .SAXIGP1AWSIZE(2'b0),
+        .SAXIGP1AWVALID(1'b0),
+        .SAXIGP1BREADY(1'b0),
+        .SAXIGP1RREADY(1'b0),
+        .SAXIGP1WDATA(32'b0),
+        .SAXIGP1WID(6'b0),
+        .SAXIGP1WLAST(1'b0),
+        .SAXIGP1WSTRB(4'b0),
+        .SAXIGP1WVALID(1'b0),
+        .SAXIHP1ACLK(1'b0),
+        .SAXIHP1ARADDR(32'b0),
+        .SAXIHP1ARBURST(2'b0),
+        .SAXIHP1ARCACHE(4'b0),
+        .SAXIHP1ARID(6'b0),
+        .SAXIHP1ARLEN(4'b0),
+        .SAXIHP1ARLOCK(2'b0),
+        .SAXIHP1ARPROT(3'b0),
+        .SAXIHP1ARQOS(4'b0),
+        .SAXIHP1ARSIZE(2'b0),
+        .SAXIHP1ARVALID(1'b0),
+        .SAXIHP1AWADDR(32'b0),
+        .SAXIHP1AWBURST(2'b0),
+        .SAXIHP1AWCACHE(4'b0),
+        .SAXIHP1AWID(6'b0),
+        .SAXIHP1AWLEN(4'b0),
+        .SAXIHP1AWLOCK(2'b0),
+        .SAXIHP1AWPROT(3'b0),
+        .SAXIHP1AWQOS(4'b0),
+        .SAXIHP1AWSIZE(2'b0),
+        .SAXIHP1AWVALID(1'b0),
+        .SAXIHP1BREADY(1'b0),
+        .SAXIHP1RDISSUECAP1EN(1'b0),
+        .SAXIHP1RREADY(1'b0),
+        .SAXIHP1WDATA(64'b0),
+        .SAXIHP1WID(6'b0),
+        .SAXIHP1WLAST(1'b0),
+        .SAXIHP1WRISSUECAP1EN(1'b0),
+        .SAXIHP1WSTRB(8'b0),
+        .SAXIHP1WVALID(1'b0),
+        .SAXIHP2ACLK(1'b0),
+        .SAXIHP2ARADDR(32'b0),
+        .SAXIHP2ARBURST(2'b0),
+        .SAXIHP2ARCACHE(4'b0),
+        .SAXIHP2ARID(6'b0),
+        .SAXIHP2ARLEN(4'b0),
+        .SAXIHP2ARLOCK(2'b0),
+        .SAXIHP2ARPROT(3'b0),
+        .SAXIHP2ARQOS(4'b0),
+        .SAXIHP2ARSIZE(2'b0),
+        .SAXIHP2ARVALID(1'b0),
+        .SAXIHP2AWADDR(32'b0),
+        .SAXIHP2AWBURST(2'b0),
+        .SAXIHP2AWCACHE(4'b0),
+        .SAXIHP2AWID(6'b0),
+        .SAXIHP2AWLEN(4'b0),
+        .SAXIHP2AWLOCK(2'b0),
+        .SAXIHP2AWPROT(3'b0),
+        .SAXIHP2AWQOS(4'b0),
+        .SAXIHP2AWSIZE(2'b0),
+        .SAXIHP2AWVALID(1'b0),
+        .SAXIHP2BREADY(1'b0),
+        .SAXIHP2RDISSUECAP1EN(1'b0),
+        .SAXIHP2RREADY(1'b0),
+        .SAXIHP2WDATA(64'b0),
+        .SAXIHP2WID(6'b0),
+        .SAXIHP2WLAST(1'b0),
+        .SAXIHP2WRISSUECAP1EN(1'b0),
+        .SAXIHP2WSTRB(8'b0),
+        .SAXIHP2WVALID(1'b0),
+        .SAXIHP3ACLK(1'b0),
+        .SAXIHP3ARADDR(32'b0),
+        .SAXIHP3ARBURST(2'b0),
+        .SAXIHP3ARCACHE(4'b0),
+        .SAXIHP3ARID(6'b0),
+        .SAXIHP3ARLEN(4'b0),
+        .SAXIHP3ARLOCK(2'b0),
+        .SAXIHP3ARPROT(3'b0),
+        .SAXIHP3ARQOS(4'b0),
+        .SAXIHP3ARSIZE(2'b0),
+        .SAXIHP3ARVALID(1'b0),
+        .SAXIHP3AWADDR(32'b0),
+        .SAXIHP3AWBURST(2'b0),
+        .SAXIHP3AWCACHE(4'b0),
+        .SAXIHP3AWID(6'b0),
+        .SAXIHP3AWLEN(4'b0),
+        .SAXIHP3AWLOCK(2'b0),
+        .SAXIHP3AWPROT(3'b0),
+        .SAXIHP3AWQOS(4'b0),
+        .SAXIHP3AWSIZE(2'b0),
+        .SAXIHP3AWVALID(1'b0),
+        .SAXIHP3BREADY(1'b0),
+        .SAXIHP3RDISSUECAP1EN(1'b0),
+        .SAXIHP3RREADY(1'b0),
+        .SAXIHP3WDATA(64'b0),
+        .SAXIHP3WID(6'b0),
+        .SAXIHP3WLAST(1'b0),
+        .SAXIHP3WRISSUECAP1EN(1'b0),
+        .SAXIHP3WSTRB(8'b0),
+        .SAXIHP3WVALID(1'b0)
+    );
+endmodule
+
+`default_nettype wire
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/pynq-z1-axi-led-fpga_1.0.bb"
@@ -3327,6 +5013,122 @@ do_deploy() {
 addtask deploy after do_compile before do_build
 
 FILES:${PN} = "${nonarch_base_libdir}/firmware/pynq-z1-axi-led.bin"
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/fpga/pynq-z1-sdr-fpga_1.0.bb"
+SUMMARY = "OpenXC7 DIY SDR RTL synthesis and deterministic zynq-fpga firmware for PYNQ-Z1"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+COMPATIBLE_MACHINE = "^pynq-z1$"
+PACKAGE_ARCH = "${MACHINE_ARCH}"
+INHIBIT_DEFAULT_DEPS = "1"
+
+python () {
+    if d.getVar("BUILD_ARCH") != "x86_64":
+        raise bb.parse.SkipRecipe("Pinned OpenXC7 Linux x86_64 binary archives require an x86_64 build host")
+}
+
+SRC_URI = " \
+    https://github.com/FPGAwars/tools-openxc7/releases/download/2026-09-24/apio-openxc7-linux-x86-64-20260924.tgz;name=openxc7;subdir=tools/openxc7 \
+    https://github.com/FPGAwars/tools-openxc7/releases/download/2026-09-24/apio-xilinx-chipdb-xc7z020clg400-20260924.bin.tgz;name=chipdb;subdir=tools/chipdb \
+    https://github.com/FPGAwars/tools-oss-cad-suite/releases/download/2026-09-15/apio-oss-cad-suite-linux-x86-64-20260915.tgz;name=osscad;subdir=tools/oss-cad-suite \
+    file://sdr_axi_ring.v;subdir=rtl \
+    file://sdr_main.v;subdir=rtl \
+    file://pynq-z1-sdr.xdc;subdir=rtl \
+    file://sdr_axi_ring_tb.v;subdir=rtl \
+    file://enable_xadc_vaux_frames.py;subdir=rtl \
+    file://bit2zynqbin.py;subdir=rtl \
+"
+SRC_URI[openxc7.sha256sum] = "45849f8d282cc0220f8f0ba39c43a11236b4ea3aceb75575cdc2ac75b165393e"
+SRC_URI[chipdb.sha256sum] = "cbe3cf3a4e26a6d4911c6b88468eccb1bb75d4e0e8a7059edcc578b9be95357b"
+SRC_URI[osscad.sha256sum] = "538eb0636adea1682bdf1b3e709e2fc5e41deb7595c742f86b43137a55fbcb6d"
+
+S = "${WORKDIR}/rtl"
+B = "${WORKDIR}/build"
+SOURCE_DATE_EPOCH = "${SOURCE_DATE_EPOCH_FALLBACK}"
+
+inherit deploy
+
+PYNQ_SDR_CHIPDB_SHA256 = "36fdf6659c87fa0e5958e1f417181fc3658440d51fd60f4b43b094a86c0b9492"
+PYNQ_SDR_RAW_SHA256 = "0b010c8b8ccaecfd97c3f39c457a3b848557cf00c75ea00c1b400e1b8edf1260"
+PYNQ_SDR_BIN_SHA256 = "bfa993bd6f5f2603e76af2cc65845e651aabaa5534aa395e62c6e09089317bc1"
+
+do_compile[dirs] = "${B}"
+do_compile() {
+    OPENXC7_DIR=$(dirname "$(dirname "$(find "${WORKDIR}/tools/openxc7" -path '*/bin/nextpnr-xilinx' | head -n 1)")")
+    OSSCAD_DIR=$(dirname "$(dirname "$(find "${WORKDIR}/tools/oss-cad-suite" -path '*/bin/yosys' | head -n 1)")")
+    CHIPDB_FILE=$(find "${WORKDIR}/tools/chipdb" -name 'xc7z020clg400.bin' | head -n 1)
+
+    test -x "${OPENXC7_DIR}/bin/nextpnr-xilinx" || bbfatal "nextpnr-xilinx not found in unpacked openxc7"
+    test -x "${OSSCAD_DIR}/bin/yosys" || bbfatal "yosys not found in unpacked oss-cad-suite"
+    test -r "${CHIPDB_FILE}" || bbfatal "xc7z020clg400.bin not found in unpacked chipdb"
+    echo "${PYNQ_SDR_CHIPDB_SHA256}  ${CHIPDB_FILE}" | sha256sum -c -
+
+    "${OSSCAD_DIR}/bin/iverilog" -g2012 -o "${B}/sdr_axi_ring_tb.out" \
+        "${S}/sdr_axi_ring.v" "${S}/sdr_axi_ring_tb.v"
+    "${OSSCAD_DIR}/bin/vvp" "${B}/sdr_axi_ring_tb.out"
+
+    (
+        cd "${S}"
+        "${OSSCAD_DIR}/bin/yosys" \
+            -p "synth_xilinx -arch xc7 -top sdr_main ; write_json ${B}/hardware.raw.json" \
+            -q -DSYNTHESIZE sdr_axi_ring.v sdr_main.v
+    )
+    PYTHONDONTWRITEBYTECODE=1 python3 - "${B}/hardware.raw.json" "${B}/hardware.json" <<'PY'
+import json, sys
+def strip_src(obj):
+    if isinstance(obj, dict):
+        return {k: strip_src(v) for k, v in obj.items() if k != "src"}
+    if isinstance(obj, list):
+        return [strip_src(x) for x in obj]
+    return obj
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = strip_src(json.load(f))
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(data, f)
+PY
+    rm -f "${B}/hardware.raw.json"
+
+    "${OPENXC7_DIR}/bin/nextpnr-xilinx" \
+        --seed 2 \
+        --chipdb "${CHIPDB_FILE}" \
+        --xdc "${S}/pynq-z1-sdr.xdc" \
+        --json "${B}/hardware.json" \
+        --fasm "${B}/hardware.fasm" \
+        --report "${B}/hardware.pnr" \
+        -q --freq 75
+    "${OPENXC7_DIR}/bin/fasm2frames" \
+        --part xc7z020clg400-1 \
+        --db-root "${OPENXC7_DIR}/share/nextpnr/external/prjxray-db/zynq7" \
+        "${B}/hardware.fasm" > "${B}/hardware.raw.frames"
+    PYTHONDONTWRITEBYTECODE=1 python3 "${S}/enable_xadc_vaux_frames.py" \
+        "${B}/hardware.raw.frames" "${B}/hardware.frames"
+    rm -f "${B}/hardware.raw.frames"
+    "${OPENXC7_DIR}/bin/xc7frames2bit" \
+        --part_file "${OPENXC7_DIR}/share/nextpnr/external/prjxray-db/zynq7/xc7z020clg400-1/part.yaml" \
+        --part_name xc7z020clg400-1 \
+        --frm_file "${B}/hardware.frames" \
+        --output_file "${B}/hardware.bit"
+
+    PYTHONDONTWRITEBYTECODE=1 python3 "${S}/bit2zynqbin.py" \
+        "${B}/hardware.bit" \
+        "${B}/pynq-z1-sdr.bin" \
+        "${PYNQ_SDR_RAW_SHA256}" \
+        "${PYNQ_SDR_BIN_SHA256}"
+}
+
+do_install() {
+    install -Dm 0644 ${B}/pynq-z1-sdr.bin \
+        ${D}${nonarch_base_libdir}/firmware/pynq-z1-sdr.bin
+}
+
+do_deploy() {
+    install -Dm 0644 ${B}/hardware.bit ${DEPLOYDIR}/pynq-z1-sdr/fpga.bit
+    install -Dm 0644 ${B}/hardware.pnr ${DEPLOYDIR}/pynq-z1-sdr/hardware.pnr
+}
+addtask deploy after do_compile before do_build
+
+FILES:${PN} = "${nonarch_base_libdir}/firmware/pynq-z1-sdr.bin"
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/images/files/image-signed.its"
@@ -4240,7 +6042,7 @@ CONFIG_CMD_ITEST=y
 CONFIG_CMD_SETEXPR=y
 CONFIG_FIT_SIGNATURE=y
 CONFIG_RSA=y
-CONFIG_BOOTCOMMAND="setenv bootargs; setenv board_ethaddr; setenv active_slot a; setenv try_slot; if fatload mmc 0:1 0x03100000 uEnv.txt; then if env import -t -r 0x03100000 ${filesize} board_ethaddr active_slot try_slot; then if test x${board_ethaddr} != x; then env set -f ethaddr ${board_ethaddr}; fi; fi; fi; mw.l 0xf8000008 0xdf0d; mw.l 0xf8000240 0xf; mw.l 0xf8000900 0x0; mw.l 0xf8000900 0xa; setexpr rstate *0xf8000258 '&' 0xf0000000; setexpr rlow *0xf8000258 '&' 0x0fffffff; if test x${try_slot} = xa -o x${try_slot} = xb; then if itest 0x${rstate} != 0xa0000000; then setexpr rnew 0x${rlow} '|' 0xa0000000; mw.l 0xf8000258 0x${rnew}; mw.l 0xf8000004 0x767b; if test x${try_slot} = xb; then if fatload mmc 0:1 0x10000000 image_b.ub; then bootm 0x10000000#conf-b; fi; else if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; fi; echo Trial slot ${try_slot} failed - falling back to active_slot ${active_slot}; mw.l 0xf8000008 0xdf0d; else echo Previous trial ${try_slot} rebooted before commit - falling back to ${active_slot}; fi; fi; mw.l 0xf8000258 0x${rlow}; mw.l 0xf8000004 0x767b; if test x${active_slot} = xb; then if fatload mmc 0:1 0x10000000 image_b.ub; then bootm 0x10000000#conf-b; fi; if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; else if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; if fatload mmc 0:1 0x10000000 image.ub; then bootm 0x10000000#conf-1; fi; fi; echo FIT verification or boot failed - resetting; reset"
+CONFIG_BOOTCOMMAND="setenv fdt_high 0x0f000000; setenv bootargs; setenv board_ethaddr; setenv active_slot a; setenv try_slot; if fatload mmc 0:1 0x03100000 uEnv.txt; then if env import -t -r 0x03100000 ${filesize} board_ethaddr active_slot try_slot; then if test x${board_ethaddr} != x; then env set -f ethaddr ${board_ethaddr}; fi; fi; fi; mw.l 0xf8000008 0xdf0d; mw.l 0xf8000240 0xf; mw.l 0xf8000900 0x0; mw.l 0xf8000900 0xa; setexpr rstate *0xf8000258 '&' 0xf0000000; setexpr rlow *0xf8000258 '&' 0x0fffffff; if test x${try_slot} = xa -o x${try_slot} = xb; then if itest 0x${rstate} != 0xa0000000; then setexpr rnew 0x${rlow} '|' 0xa0000000; mw.l 0xf8000258 0x${rnew}; mw.l 0xf8000004 0x767b; if test x${try_slot} = xb; then if fatload mmc 0:1 0x10000000 image_b.ub; then bootm 0x10000000#conf-b; fi; else if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; fi; echo Trial slot ${try_slot} failed - falling back to active_slot ${active_slot}; mw.l 0xf8000008 0xdf0d; else echo Previous trial ${try_slot} rebooted before commit - falling back to ${active_slot}; fi; fi; mw.l 0xf8000258 0x${rlow}; mw.l 0xf8000004 0x767b; if test x${active_slot} = xb; then if fatload mmc 0:1 0x10000000 image_b.ub; then bootm 0x10000000#conf-b; fi; if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; else if fatload mmc 0:1 0x10000000 image_a.ub; then bootm 0x10000000#conf-1; fi; if fatload mmc 0:1 0x10000000 image.ub; then bootm 0x10000000#conf-1; fi; fi; echo FIT verification or boot failed - resetting; reset"
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-bsp/u-boot/files/pynq-z1-spl.cfg"
@@ -4588,7 +6390,13 @@ SUMMARY = "Hardened PYNQ-Z1 image without debug-tweaks, with custom SPL, DT over
 
 IMAGE_FEATURES:remove = "debug-tweaks empty-root-password allow-empty-password allow-root-login serial-autologin-root post-install-logging"
 
-IMAGE_INSTALL:append = " pynq-axi-check-sysfs pynq-axi-led pynq-z1-axi-led-fpga pynq-z1-linux-dtb pynq-hardening pynq-ab-update sudo memtester"
+IMAGE_INSTALL:append = " \
+    pynq-axi-check-sysfs pynq-axi-led pynq-z1-axi-led-fpga \
+    pynq-sdr-ring pynq-z1-sdr-fpga pynq-z1-linux-dtb pynq-hardening \
+    pynq-ab-update sudo memtester \
+    libiio libiio-iiod libiio-tests linuxptp libgpiod-tools \
+    i2c-tools spidev-test ethtool rt-tests \
+"
 
 IMAGE_FSTYPES += "wic"
 IMAGE_BOOT_FILES = "pynq-z1-spl-release/boot.bin;BOOT.BIN \
@@ -4643,6 +6451,11 @@ pynq_configure_release_security() {
         bbfatal "/dev/mem bench tool pynq-axi-check must not be in release image"
     test -x "${IMAGE_ROOTFS}${bindir}/pynq-axi-sysfs-check" || \
         bbfatal "Missing pynq-axi-sysfs-check in release image"
+    test -x "${IMAGE_ROOTFS}${bindir}/pynq-sdr-check" || \
+        bbfatal "Missing pynq-sdr-check in release image"
+    if find "${IMAGE_ROOTFS}${bindir}" "${IMAGE_ROOTFS}${libdir}" -maxdepth 2 -name 'python3*' 2>/dev/null | grep -q .; then
+        bbfatal "python3 must not be present in release SDR rootfs"
+    fi
 }
 
 ROOTFS_POSTPROCESS_COMMAND:append = "; pynq_configure_release_security;"
@@ -4653,7 +6466,12 @@ require recipes-core/images/pynq-z1-mainline-image.bb
 
 SUMMARY = "Experimental PYNQ-Z1 image with custom SPL, U-Boot, boot script and FIT"
 
-IMAGE_INSTALL:append = " pynq-axi-check pynq-axi-led pynq-z1-axi-led-fpga pynq-z1-linux-dtb"
+IMAGE_INSTALL:append = " \
+    pynq-axi-check pynq-axi-led pynq-z1-axi-led-fpga \
+    pynq-sdr-ring pynq-z1-sdr-fpga pynq-z1-linux-dtb pynq-hardening \
+    libiio libiio-iiod libiio-tests linuxptp libgpiod-tools \
+    i2c-tools spidev-test ethtool rt-tests \
+"
 IMAGE_FSTYPES += "wic"
 IMAGE_BOOT_FILES = "pynq-z1-spl-lab/boot.bin;BOOT.BIN \
     pynq-z1-spl-lab/u-boot.img;u-boot.img \
@@ -4662,6 +6480,13 @@ IMAGE_BOOT_FILES = "pynq-z1-spl-lab/boot.bin;BOOT.BIN \
 do_image_wic[depends] += "pynq-u-boot-spl-lab:do_deploy \
     pynq-z1-boot-script:do_deploy pynq-z1-fit-lab:do_deploy"
 do_image_wic[file-checksums] = ""
+
+pynq_assert_no_python_spl() {
+    if find "${IMAGE_ROOTFS}${bindir}" "${IMAGE_ROOTFS}${libdir}" -maxdepth 2 -name 'python3*' 2>/dev/null | grep -q .; then
+        bbfatal "python3 must not be present in target SDR rootfs"
+    fi
+}
+ROOTFS_POSTPROCESS_COMMAND:append = "; pynq_assert_no_python_spl;"
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-core/pynq-ab-update/files/pynq-ab-update.c"
@@ -5539,29 +7364,295 @@ int main(void)
 }
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-core/pynq-axi-check/files/pynq-sdr-check.c"
+// SPDX-License-Identifier: MIT
+/*
+ * Userspace end-to-end verification tool for the PYNQ-Z1 OpenXC7 DIY SDR stack:
+ *   - Verifies /dev/pynq-sdr-ring, FCLK1 == 65.000 MHz, AFI0 64-bit width,
+ *     and /dev/ptp0 hardware PHC monotonic advancement
+ *   - Maps sdr_dma_ring (0x1c000000, 32 MiB) via uncached mmap (no /dev/mem!)
+ *   - Streams 64-bit S_AXI_HP0 bursts with ring wraparound, waits via poll(POLLIN)
+ *     on IRQ_F2P[1] (GIC SPI 30), and verifies every 64-bit IQ test word in DRAM
+ *   - Verifies external XADC channels vaux1 (A0) and vaux9 (A1) in sysfs
+ */
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/timex.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef CLOCKFD
+#define CLOCKFD 3
+#endif
+#define FD_TO_CLOCKID(fd) ((clockid_t)((((unsigned int)~(fd)) << 3) | CLOCKFD))
+
+#include "pynq_sdr_ring_uapi.h"
+
+static int read_str(const char *path, char *buf, size_t cap)
+{
+	int fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, cap - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	buf[n] = '\0';
+	while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+		buf[--n] = '\0';
+	return 0;
+}
+
+int main(void)
+{
+	int fd = open("/dev/pynq-sdr-ring", O_RDWR);
+	if (fd < 0) {
+		perror("open /dev/pynq-sdr-ring");
+		return 1;
+	}
+
+	struct pynq_sdr_ring_info info;
+	if (ioctl(fd, PYNQ_SDR_IOC_GET_INFO, &info) < 0) {
+		perror("PYNQ_SDR_IOC_GET_INFO");
+		close(fd);
+		return 1;
+	}
+
+	printf("SDR hw_id / FCLK1  : 0x%08X ('SDR1'), FCLK1=%u Hz\n",
+	       info.hw_id, info.fclk1_hz);
+	printf("SDR ring / AFI0    : phys=0x%08X size=%u MiB, AFI0_RD=0x%X AFI0_WR=0x%X (64-bit=%s), ptp%d\n",
+	       info.ring_phys_base, info.ring_size_bytes >> 20,
+	       info.afi0_rdchan_ctrl, info.afi0_wrchan_ctrl,
+	       ((info.afi0_rdchan_ctrl & 1U) == 0U && (info.afi0_wrchan_ctrl & 1U) == 0U) ? "yes" : "NO",
+	       info.phc_index);
+
+	if (info.hw_id != PYNQ_SDR_RING_MAGIC_ID ||
+	    info.fclk1_hz != 65000000U ||
+	    info.ring_phys_base != 0x1C000000U ||
+	    info.ring_size_bytes != 0x02000000U ||
+	    (info.afi0_rdchan_ctrl & 1U) != 0U ||
+	    (info.afi0_wrchan_ctrl & 1U) != 0U ||
+	    info.phc_index < 0) {
+		fprintf(stderr, "SDR hardware info mismatch!\n");
+		close(fd);
+		return 1;
+	}
+
+	char ptp_dev[32];
+	snprintf(ptp_dev, sizeof(ptp_dev), "/dev/ptp%d", info.phc_index);
+	if (access(ptp_dev, R_OK) != 0) {
+		perror(ptp_dev);
+		close(fd);
+		return 1;
+	}
+
+	/* Measure live FCLK1 cycle counter & hardware PHC over 100 ms */
+	struct pynq_sdr_ring_status st0, st1;
+	struct timespec ts0, ts1;
+	clock_gettime(CLOCK_MONOTONIC, &ts0);
+	if (ioctl(fd, PYNQ_SDR_IOC_GET_STATUS, &st0) < 0) {
+		perror("PYNQ_SDR_IOC_GET_STATUS(0)");
+		close(fd);
+		return 1;
+	}
+	usleep(100000);
+	if (ioctl(fd, PYNQ_SDR_IOC_GET_STATUS, &st1) < 0) {
+		perror("PYNQ_SDR_IOC_GET_STATUS(1)");
+		close(fd);
+		return 1;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &ts1);
+	double dt = (ts1.tv_sec - ts0.tv_sec) + (ts1.tv_nsec - ts0.tv_nsec) * 1e-9;
+	uint32_t dclk = st1.clk_counter - st0.clk_counter;
+	double meas_mhz = (dclk / dt) / 1e6;
+	uint64_t dptp_ns = st1.ptp_ns - st0.ptp_ns;
+	printf("Measured FCLK1/PHC : +%u clks in %.4f s -> %.2f MHz, PHC +%llu ns (%s ok)\n",
+	       dclk, dt, meas_mhz, (unsigned long long)dptp_ns, ptp_dev);
+	if (meas_mhz < 62.0 || meas_mhz > 68.0 || dptp_ns < 90000000ULL || dptp_ns > 120000000ULL) {
+		fprintf(stderr, "FCLK1 or PHC frequency check out of bounds!\n");
+		close(fd);
+		return 1;
+	}
+
+	/* Verify 64-bit IEEE-1588 PHC adjfine (+100 ppm -> +205970 addend LSBs) */
+	int ptp_fd = open(ptp_dev, O_RDWR);
+	if (ptp_fd >= 0) {
+		struct timex tx;
+		struct pynq_sdr_reg_io reg_addend = { .offset = 0x3CU };
+
+		memset(&tx, 0, sizeof(tx));
+		tx.modes = ADJ_FREQUENCY;
+		tx.freq = 100L * 65536L; /* +100.0 ppm in scaled_ppm (2^-16 ppm) */
+		if (clock_adjtime(FD_TO_CLOCKID(ptp_fd), &tx) < 0 ||
+		    ioctl(fd, PYNQ_SDR_IOC_REG_READ, &reg_addend) < 0) {
+			perror("clock_adjtime(+100 ppm)");
+			close(ptp_fd);
+			close(fd);
+			return 1;
+		}
+		/* Nominal Q5.27 addend at 65 MHz: round(200/13 * 2^27) = 0x7B13B13B */
+		int32_t delta_add = (int32_t)(reg_addend.value - 0x7B13B13BU);
+		memset(&tx, 0, sizeof(tx));
+		tx.modes = ADJ_FREQUENCY;
+		tx.freq = 0;
+		(void)clock_adjtime(FD_TO_CLOCKID(ptp_fd), &tx);
+		close(ptp_fd);
+
+		printf("PHC adjfine +100ppm: addend=0x%08X (delta=%+d, expected +206488)\n",
+		       reg_addend.value, delta_add);
+		if (delta_add < 206486 || delta_add > 206490) {
+			fprintf(stderr, "PHC adjfine scaling error: delta=%d!\n", delta_add);
+			close(fd);
+			return 1;
+		}
+	} else if (geteuid() == 0) {
+		perror("open /dev/ptpN O_RDWR");
+		close(fd);
+		return 1;
+	}
+
+	/* Map 64 KiB window (and verify full 32 MiB mmap succeeds!) */
+	void *full_map = mmap(NULL, info.ring_size_bytes, PROT_READ | PROT_WRITE,
+			      MAP_SHARED, fd, 0);
+	if (full_map == MAP_FAILED) {
+		perror("mmap 32 MiB /dev/pynq-sdr-ring");
+		close(fd);
+		return 1;
+	}
+
+	const uint32_t test_ring_bytes = 4096U; /* 32 bursts, test 48 bursts = 1.5x wraparound */
+	const uint32_t test_bursts = 48U;
+	volatile uint64_t *ring = (volatile uint64_t *)full_map;
+	for (uint32_t i = 0; i < (test_ring_bytes / 8U); i++)
+		ring[i] = 0xDEADDEADDEADDEADULL;
+
+	struct pynq_sdr_ring_start cfg = {
+		.ring_size_bytes = test_ring_bytes,
+		.target_bursts   = test_bursts,
+		.rate_div        = 4U,
+		.oneshot         = 1U,
+	};
+	if (ioctl(fd, PYNQ_SDR_IOC_START, &cfg) < 0) {
+		perror("PYNQ_SDR_IOC_START");
+		munmap(full_map, info.ring_size_bytes);
+		close(fd);
+		return 1;
+	}
+
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	int pr = poll(&pfd, 1, 1000);
+	if (pr <= 0 || !(pfd.revents & POLLIN)) {
+		fprintf(stderr, "poll(POLLIN) on IRQ_F2P[1] failed: pr=%d revents=0x%x\n",
+			pr, pfd.revents);
+		munmap(full_map, info.ring_size_bytes);
+		close(fd);
+		return 1;
+	}
+
+	struct pynq_sdr_ring_status st_done;
+	if (ioctl(fd, PYNQ_SDR_IOC_GET_STATUS, &st_done) < 0) {
+		perror("PYNQ_SDR_IOC_GET_STATUS(done)");
+		munmap(full_map, info.ring_size_bytes);
+		close(fd);
+		return 1;
+	}
+
+	printf("S_AXI_HP0 DMA IRQ  : bursts=%u, wr_offset=%u B, status=0x%X, irq_count=%llu, poll=POLLIN\n",
+	       st_done.burst_count, st_done.wr_offset, st_done.status_reg,
+	       (unsigned long long)st_done.irq_count);
+
+	if (st_done.burst_count != test_bursts ||
+	    st_done.wr_offset != 2048U ||
+	    (st_done.status_reg & 0x1CU) != 0U) {
+		fprintf(stderr, "Unexpected DMA completion state!\n");
+		munmap(full_map, info.ring_size_bytes);
+		close(fd);
+		return 1;
+	}
+
+	/*
+	 * 48 bursts * 16 beats = 768 64-bit words written across a 512-word (4096 B) ring:
+	 *   - ring[0 .. 255]   must hold wrapped words 512 .. 767
+	 *   - ring[256 .. 511] must hold words 256 .. 511
+	 */
+	for (uint32_t idx = 0; idx < 512U; idx++) {
+		uint32_t exp_seq = (idx < 256U) ? (512U + idx) : idx;
+		uint64_t exp_i = (0x5A00ULL + (exp_seq & 0xFFFFULL)) & 0xFFFFULL;
+		uint64_t exp_q = (0xA500ULL ^ (exp_seq & 0xFFFFULL)) & 0xFFFFULL;
+		uint64_t exp_w = (exp_i << 48) | (exp_q << 32) | exp_seq;
+		uint64_t got_w = ring[idx];
+		if (got_w != exp_w) {
+			fprintf(stderr, "S_AXI_HP0 mmap word[%u] mismatch: got 0x%016llX != expected 0x%016llX\n",
+				idx, (unsigned long long)got_w, (unsigned long long)exp_w);
+			munmap(full_map, info.ring_size_bytes);
+			close(fd);
+			return 1;
+		}
+	}
+	printf("S_AXI_HP0 mmap data: 512/512 64-bit IQ words (incl. wraparound) bit-exact!\n");
+
+	munmap(full_map, info.ring_size_bytes);
+	close(fd);
+
+	/* Verify XADC external analog channels vaux1 (A0) and vaux9 (A1) */
+	char v1_raw[32], v9_raw[32], v1_scale[32];
+	if (read_str("/sys/bus/iio/devices/iio:device0/in_voltage10_vaux1_raw", v1_raw, sizeof(v1_raw)) < 0 ||
+	    read_str("/sys/bus/iio/devices/iio:device0/in_voltage18_vaux9_raw", v9_raw, sizeof(v9_raw)) < 0 ||
+	    read_str("/sys/bus/iio/devices/iio:device0/in_voltage10_vaux1_scale", v1_scale, sizeof(v1_scale)) < 0) {
+		fprintf(stderr, "Missing vaux1 or vaux9 IIO sysfs attributes!\n");
+		return 1;
+	}
+	double scl = strtod(v1_scale, NULL); /* mV/LSB at XADC input; * 3.32 divider = header V */
+	double a0_mv = strtod(v1_raw, NULL) * scl * 3.32;
+	double a1_mv = strtod(v9_raw, NULL) * scl * 3.32;
+	printf("XADC VAUX A0/A1    : vaux1_raw=%s (A0~%.1f mV), vaux9_raw=%s (A1~%.1f mV)\n",
+	       v1_raw, a0_mv, v9_raw, a1_mv);
+
+	printf("PASS: DIY FPGA SDR stack (65 MHz FCLK1 + 64-bit S_AXI_HP0 mmap + IRQ_F2P[1] + PHC + VAUX1/9) verified!\n");
+	return 0;
+}
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-core/pynq-axi-check/pynq-axi-check_1.0.bb"
-SUMMARY = "Diagnostic tool for the experimental PYNQ-Z1 OpenXC7 M_AXI_GP0 peripheral"
+SUMMARY = "Diagnostic tools for PYNQ-Z1 OpenXC7 M_AXI_GP0 and DIY SDR S_AXI_HP0 peripherals"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:${THISDIR}/../../recipes-kernel/pynq-sdr-ring/files:"
+
 SRC_URI = "file://pynq-axi-check.c \
-    file://pynq-axi-sysfs-check.c"
+    file://pynq-axi-sysfs-check.c \
+    file://pynq-sdr-check.c \
+    file://pynq_sdr_ring_uapi.h"
 S = "${WORKDIR}"
+SOURCE_DATE_EPOCH = "${SOURCE_DATE_EPOCH_FALLBACK}"
 
 do_compile() {
     ${CC} ${CFLAGS} ${LDFLAGS} -O2 -Wall -Wextra \
         ${WORKDIR}/pynq-axi-check.c -o ${B}/pynq-axi-check
     ${CC} ${CFLAGS} ${LDFLAGS} -O2 -Wall -Wextra \
         ${WORKDIR}/pynq-axi-sysfs-check.c -o ${B}/pynq-axi-sysfs-check
+    ${CC} ${CFLAGS} ${LDFLAGS} -I${WORKDIR} -O2 -Wall -Wextra \
+        ${WORKDIR}/pynq-sdr-check.c -o ${B}/pynq-sdr-check
 }
 
 PACKAGES =+ "${PN}-sysfs"
-FILES:${PN}-sysfs = "${bindir}/pynq-axi-sysfs-check"
+FILES:${PN}-sysfs = "${bindir}/pynq-axi-sysfs-check ${bindir}/pynq-sdr-check"
 RDEPENDS:${PN} += "${PN}-sysfs"
 
 do_install() {
     install -Dm 0755 ${B}/pynq-axi-check ${D}${bindir}/pynq-axi-check
     install -Dm 0755 ${B}/pynq-axi-sysfs-check ${D}${bindir}/pynq-axi-sysfs-check
+    install -Dm 0755 ${B}/pynq-sdr-check ${D}${bindir}/pynq-sdr-check
 }
 PYNQ_EOF
 
@@ -5576,12 +7667,14 @@ net.ipv4.conf.default.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
 net.ipv4.conf.default.send_redirects = 0
 net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-core/pynq-hardening/files/pynq-operator.sudoers"
 Defaults env_reset
 Defaults secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
-pynq ALL=(root) NOPASSWD: /usr/sbin/pynq-ab-update, /sbin/modprobe pynq-fpga-ovl, /sbin/rmmod pynq-fpga-ovl, /sbin/rmmod pynq-axi-led, /sbin/reboot
+pynq ALL=(root) NOPASSWD: /usr/sbin/pynq-ab-update, /sbin/modprobe pynq-fpga-ovl, /sbin/modprobe pynq-fpga-ovl dtbo=pynq-z1-axi-led.dtbo, /sbin/modprobe pynq-fpga-ovl dtbo=pynq-z1-sdr.dtbo, /sbin/rmmod pynq-fpga-ovl, /sbin/rmmod pynq-axi-led, /sbin/rmmod pynq-sdr-ring, /sbin/reboot
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/recipes-core/pynq-hardening/files/pynq-sysctl"
@@ -5772,6 +7865,57 @@ Upstream-Status: Pending
      if (is_cdo_data(data, size)) {
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/linux/files/0001-iio-adc-xilinx-xadc-expose-vaux-extend-names.patch"
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mykola Fedchyk <nick@fedchik.org.ua>
+Date: Mon, 7 Dec 2026 23:58:00 +0200
+Subject: [PATCH] iio: adc: xilinx-xadc: expose vauxN names and fix
+ simultaneous-mode idle mask
+
+1. Populate chan->channel and chan->extend_name ("vpvn" / "vaux0".."vaux15")
+   for DT xlnx,channels nodes so sysfs and iiod expose in_voltage*_vauxN_raw.
+2. Fold upper VAUX bits in xadc_postdisable() for simultaneous mode so
+   unpaired upper channels (such as VAUX15 on PYNQ-Z1) are scanned.
+
+Upstream-Status: Inappropriate [BSP hardware integration fix]
+Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
+---
+--- a/drivers/iio/adc/xilinx-xadc-core.c
++++ b/drivers/iio/adc/xilinx-xadc-core.c
+@@ -829,6 +829,9 @@
+ 	 * mode for dual external mux configurations, continuous otherwise.
+ 	 */
+ 	seq_mode = xadc_get_seq_mode(xadc, scan_mask);
++	if (seq_mode == XADC_CONF1_SEQ_SIMULTANEOUS)
++		scan_mask = (scan_mask & 0xffffUL) |
++			    (((scan_mask >> 8) | scan_mask) & 0xff0000UL);
+ 
+ 	/* Enable all channels and calibration */
+ 	ret = xadc_write_adc_reg(xadc, XADC_REG_SEQ(0), scan_mask & 0xffff);
+@@ -1274,11 +1277,21 @@
+ 			chan->scan_type.sign = 's';
+ 
+ 		if (reg == 0) {
++			chan->channel = 8;
+ 			chan->scan_index = 11;
+ 			chan->address = XADC_REG_VPVN;
++			chan->extend_name = "vpvn";
+ 		} else {
++			chan->channel = 8 + reg;
+ 			chan->scan_index = 15 + reg;
+ 			chan->address = XADC_REG_VAUX(reg - 1);
++			chan->extend_name = devm_kasprintf(dev, GFP_KERNEL,
++							   "vaux%u", reg - 1);
++			if (!chan->extend_name) {
++				fwnode_handle_put(child);
++				fwnode_handle_put(chan_node);
++				return -ENOMEM;
++			}
+ 		}
+ 		num_channels++;
+ 		chan++;
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/linux/files/pynq-fpga.cfg"
 CONFIG_FPGA=y
 CONFIG_FPGA_MGR_ZYNQ_FPGA=y
@@ -5781,6 +7925,20 @@ CONFIG_OF_FPGA_REGION=y
 CONFIG_OF_OVERLAY=y
 CONFIG_STRICT_DEVMEM=y
 CONFIG_IO_STRICT_DEVMEM=y
+CONFIG_EXPERT=y
+CONFIG_PREEMPT_RT=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_IIO=y
+CONFIG_XILINX_XADC=y
+CONFIG_IIO_BUFFER=y
+CONFIG_IIO_KFIFO_BUF=y
+CONFIG_IIO_TRIGGERED_BUFFER=y
+CONFIG_SPI_SPIDEV=y
+CONFIG_I2C_CHARDEV=y
+CONFIG_GPIO_CDEV=y
+CONFIG_PTP_1588_CLOCK=y
+CONFIG_PPS=y
+CONFIG_PPS_CLIENT_GPIO=y
 CONFIG_CADENCE_WATCHDOG=y
 CONFIG_USB_HID=y
 CONFIG_HID_GENERIC=y
@@ -5799,6 +7957,7 @@ LIC_FILES_CHKSUM = "file://COPYING;md5=6bc538ed5bd9a7fc9398086aedcd7e46"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${PV}.tar.xz \
+    file://0001-iio-adc-xilinx-xadc-expose-vaux-extend-names.patch \
     file://pynq-fpga.cfg"
 SRC_URI[sha256sum] = "c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d"
 LINUX_VERSION = "${PV}"
@@ -5816,12 +7975,30 @@ KERNEL_CONFIG_COMMAND = "oe_runmake -C ${S} O=${B} multi_v7_defconfig"
 do_configure:append() {
     ${S}/scripts/kconfig/merge_config.sh -m -O ${B} ${B}/.config ${WORKDIR}/pynq-fpga.cfg
     oe_runmake -C ${S} O=${B} olddefconfig
-    grep -q '^CONFIG_FPGA_MGR_ZYNQ_FPGA=y' ${B}/.config || \
-        bbfatal "CONFIG_FPGA_MGR_ZYNQ_FPGA was not enabled"
-    grep -q '^CONFIG_OF_FPGA_REGION=y' ${B}/.config || \
-        bbfatal "CONFIG_OF_FPGA_REGION was not enabled"
-    grep -q '^CONFIG_IO_STRICT_DEVMEM=y' ${B}/.config || \
-        bbfatal "CONFIG_IO_STRICT_DEVMEM was not enabled"
+    for sym in \
+        CONFIG_FPGA_MGR_ZYNQ_FPGA \
+        CONFIG_OF_FPGA_REGION \
+        CONFIG_OF_OVERLAY \
+        CONFIG_STRICT_DEVMEM \
+        CONFIG_IO_STRICT_DEVMEM \
+        CONFIG_EXPERT \
+        CONFIG_PREEMPT_RT \
+        CONFIG_HIGH_RES_TIMERS \
+        CONFIG_IIO \
+        CONFIG_XILINX_XADC \
+        CONFIG_IIO_BUFFER \
+        CONFIG_IIO_KFIFO_BUF \
+        CONFIG_IIO_TRIGGERED_BUFFER \
+        CONFIG_SPI_SPIDEV \
+        CONFIG_I2C_CHARDEV \
+        CONFIG_GPIO_CDEV \
+        CONFIG_PTP_1588_CLOCK \
+        CONFIG_PPS \
+        CONFIG_PPS_CLIENT_GPIO
+    do
+        grep -q "^${sym}=y" ${B}/.config || \
+            bbfatal "${sym} was not enabled in final kernel .config"
+    done
 }
 PYNQ_EOF
 
@@ -5895,7 +8072,7 @@ struct pynq_axi_led_priv {
 	struct device *dev;
 	void __iomem *base;
 	struct clk *clk;
-	spinlock_t lock;
+	raw_spinlock_t lock;
 	int irq;
 	u32 id_val;
 	u64 irq_count;
@@ -5912,7 +8089,7 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 	unsigned long flags;
 	u32 reg_val;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	if (chan->is_pwm) {
 		u32 duty = min_t(u32, (u32)value, 255U);
 
@@ -5932,7 +8109,7 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 			reg_val &= ~bit;
 		writel(reg_val, priv->base + PYNQ_AXI_REG_CTRL);
 	}
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 }
 
 static enum led_brightness
@@ -6035,12 +8212,12 @@ static ssize_t led_hw_mode_store(struct device *dev,
 	if (hw_mask > 0xfU)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	ctrl = readl(priv->base + PYNQ_AXI_REG_CTRL);
 	ctrl &= ~0xf0U;
 	ctrl |= ((~hw_mask) & 0xfU) << 4;
 	writel(ctrl, priv->base + PYNQ_AXI_REG_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return count;
 }
@@ -6077,9 +8254,9 @@ static ssize_t irq_count_show(struct device *dev, struct device_attribute *attr,
 	unsigned long flags;
 	u64 cnt;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	cnt = priv->irq_count;
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return sysfs_emit(buf, "%llu\n", cnt);
 }
@@ -6092,9 +8269,9 @@ static ssize_t irq_last_events_show(struct device *dev,
 	unsigned long flags;
 	u32 ev;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	ev = priv->last_irq_events;
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return sysfs_emit(buf, "0x%02x\n", ev);
 }
@@ -6124,9 +8301,9 @@ static ssize_t irq_enable_store(struct device *dev,
 	if (val > PYNQ_AXI_IRQ_ALL)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	writel(val, priv->base + PYNQ_AXI_REG_IRQ_EN);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(irq_enable);
@@ -6146,9 +8323,9 @@ static ssize_t irq_trigger_store(struct device *dev,
 	if (val == 0 || val > PYNQ_AXI_IRQ_ALL)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	writel(val, priv->base + PYNQ_AXI_REG_IRQ_TRIG);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_WO(irq_trigger);
@@ -6176,14 +8353,14 @@ static ssize_t audio_enable_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 	if (en)
 		val |= BIT(0);
 	else
 		val &= ~BIT(0);
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(audio_enable);
@@ -6221,11 +8398,11 @@ static ssize_t audio_freq_hz_store(struct device *dev,
 				   1U, 0xffffU);
 	}
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x0000ffffU;
 	val |= half_div << 16;
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(audio_freq_hz);
@@ -6253,14 +8430,14 @@ static ssize_t mic_enable_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 	if (en)
 		val |= BIT(1);
 	else
 		val &= ~BIT(1);
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(mic_enable);
@@ -6302,11 +8479,11 @@ static irqreturn_t pynq_axi_led_isr_hard(int irq, void *data)
 	struct pynq_axi_led_priv *priv = data;
 	u32 enabled, pending;
 
-	spin_lock(&priv->lock);
+	raw_spin_lock(&priv->lock);
 	enabled = readl(priv->base + PYNQ_AXI_REG_IRQ_EN) & PYNQ_AXI_IRQ_ALL;
 	pending = readl(priv->base + PYNQ_AXI_REG_IRQ_STAT) & enabled;
 	if (!pending) {
-		spin_unlock(&priv->lock);
+		raw_spin_unlock(&priv->lock);
 		return IRQ_NONE;
 	}
 	writel(pending, priv->base + PYNQ_AXI_REG_IRQ_STAT);
@@ -6314,7 +8491,7 @@ static irqreturn_t pynq_axi_led_isr_hard(int irq, void *data)
 	(void)readl(priv->base + PYNQ_AXI_REG_IRQ_STAT);
 	priv->irq_count++;
 	priv->last_irq_events = pending;
-	spin_unlock(&priv->lock);
+	raw_spin_unlock(&priv->lock);
 
 	return IRQ_WAKE_THREAD;
 }
@@ -6370,7 +8547,7 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv->dev = dev;
-	spin_lock_init(&priv->lock);
+	raw_spin_lock_init(&priv->lock);
 
 	priv->clk = devm_clk_get_enabled(dev, "s_axi_aclk");
 	if (IS_ERR(priv->clk))
@@ -6496,11 +8673,15 @@ PYNQ_EOF
  * child AXI platform devices. Unloading removes the overlay cleanly.
  */
 
+#include <linux/device.h>
 #include <linux/firmware.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/kmod.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
 
 static char *dtbo = "pynq-z1-axi-led.dtbo";
 module_param(dtbo, charp, 0444);
@@ -6508,17 +8689,54 @@ MODULE_PARM_DESC(dtbo, "DT overlay firmware filename under /lib/firmware");
 
 static int ovcs_id;
 
+/*
+ * Zynq PCAP full reconfiguration asserts PROG_B, resetting the hard XADC DRP
+ * configuration and external VAUX sequencer registers (0x40..0x49). Reprobing
+ * f8007100.adc restores the PS-XADC bridge and DT xlnx,channels sequencer.
+ */
+static void pynq_fpga_ovl_reprobe_xadc(void)
+{
+	struct device_node *adc_np;
+	struct platform_device *adc_pdev;
+	int ret;
+
+	adc_np = of_find_compatible_node(NULL, NULL, "xlnx,zynq-xadc-1.00.a");
+	if (!adc_np)
+		return;
+
+	adc_pdev = of_find_device_by_node(adc_np);
+	of_node_put(adc_np);
+	if (!adc_pdev)
+		return;
+
+	ret = device_reprobe(&adc_pdev->dev);
+	if (ret)
+		pr_warn("pynq_fpga_ovl: XADC reprobe returned %d\n", ret);
+	put_device(&adc_pdev->dev);
+}
+
 static int __init pynq_fpga_ovl_init(void)
 {
 	const struct firmware *fw;
-	struct device_node *existing;
+	struct device_node *region_np;
+	struct device_node *child;
 	int ret;
 
-	existing = of_find_node_by_path("/fpga-region/axi-led-ctrl@40000000");
-	if (existing) {
-		of_node_put(existing);
-		pr_err("pynq_fpga_ovl: /fpga-region/axi-led-ctrl@40000000 already present\n");
-		return -EEXIST;
+	if (!dtbo || !dtbo[0]) {
+		pr_err("pynq_fpga_ovl: empty dtbo parameter\n");
+		return -EINVAL;
+	}
+
+	region_np = of_find_node_by_path("/fpga-region");
+	if (region_np) {
+		for_each_available_child_of_node(region_np, child) {
+			pr_err("pynq_fpga_ovl: /fpga-region already has active child %pOFn\n",
+			       child);
+			of_node_put(child);
+			of_node_put(region_np);
+			return -EEXIST;
+		}
+		of_node_put(region_np);
 	}
 
 	ret = request_firmware(&fw, dtbo, NULL);
@@ -6540,6 +8758,26 @@ static int __init pynq_fpga_ovl_init(void)
 			ovcs_id = 0;
 		}
 		return ret;
+	}
+
+	pynq_fpga_ovl_reprobe_xadc();
+
+	/*
+	 * Synchronously load child platform drivers (e.g. pynq-axi-led or
+	 * pynq-sdr-ring) before returning to userspace so device nodes such as
+	 * /dev/pynq-sdr-ring and /dev/ptp0 are immediately ready without racing
+	 * asynchronous udevd MODALIAS workers.
+	 */
+	region_np = of_find_node_by_path("/fpga-region");
+	if (region_np) {
+		for_each_available_child_of_node(region_np, child) {
+			const char *compat = NULL;
+
+			if (of_property_read_string(child, "compatible", &compat) == 0 &&
+			    compat && compat[0])
+				(void)request_module("of:N*T*C%s", compat);
+		}
+		of_node_put(region_np);
 	}
 
 	pr_info("pynq_fpga_ovl: applied overlay %s (changeset %d)\n",
@@ -6585,6 +8823,939 @@ S = "${WORKDIR}"
 RPROVIDES:${PN} += "kernel-module-pynq-axi-led kernel-module-pynq-fpga-ovl"
 PYNQ_EOF
 
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/pynq-sdr-ring/files/Makefile"
+obj-m := pynq-sdr-ring.o
+pynq-sdr-ring-y := pynq_sdr_ring.o
+ccflags-y := -Wall -Wextra -Werror=overflow -Wno-unused-parameter
+
+SRC := $(shell pwd)
+
+all:
+	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules
+
+modules_install:
+	$(MAKE) -C $(KERNEL_SRC) M=$(SRC) modules_install
+
+clean:
+	rm -f *.o *~ core .depend .*.cmd *.ko *.mod *.mod.c
+	rm -f Module.markers Module.symvers modules.order
+	rm -rf .tmp_versions Modules.symvers
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/pynq-sdr-ring/files/pynq_sdr_ring.c"
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Zynq-7000 DIY FPGA SDR S_AXI_HP0 DMA ring buffer & IEEE-1588 PHC driver.
+ *
+ * - Reparents FCLK1 (<&clkc 16>) to ARMPLL (1300 MHz) and sets exact 65.000 MHz
+ * - Deasserts S_AXI_HP0 resets in SLCR and configures 64-bit bus width in AFI0
+ * - Exposes /dev/pynq-sdr-ring with uncached mmap of sdr_dma_ring (0x1c000000,
+ *   32 MiB), poll(POLLIN) woken by IRQ_F2P[1] (GIC SPI 30), and ioctl control
+ *   of M_AXI_GP0 registers without /dev/mem
+ * - Registers /dev/ptp0 hardware clock backed by the 64-bit Q5.27 PHC in PL
+ */
+
+#include <linux/atomic.h>
+#include <linux/clk.h>
+#include <linux/delay.h>
+#include <linux/device.h>
+#include <linux/fs.h>
+#include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/ioport.h>
+#include <linux/kernel.h>
+#include <linux/math64.h>
+#include <linux/mfd/syscon.h>
+#include <linux/miscdevice.h>
+#include <linux/mm.h>
+#include <linux/mod_devicetable.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/platform_device.h>
+#include <linux/poll.h>
+#include <linux/ptp_clock_kernel.h>
+#include <linux/regmap.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/uaccess.h>
+#include <linux/wait.h>
+
+#include "pynq_sdr_ring_uapi.h"
+
+#define SDR_REG_ID              0x00U
+#define SDR_REG_CTRL            0x04U
+#define SDR_REG_STATUS          0x08U
+#define SDR_REG_CLK_COUNT       0x0CU
+#define SDR_REG_RING_BASE       0x10U
+#define SDR_REG_RING_MASK       0x14U
+#define SDR_REG_IRQ_EN          0x18U
+#define SDR_REG_IRQ_STAT        0x1CU
+#define SDR_REG_IRQ_TRIG        0x20U
+#define SDR_REG_TARGET_BURSTS   0x24U
+#define SDR_REG_WR_OFFSET       0x28U
+#define SDR_REG_BURST_COUNT     0x2CU
+#define SDR_REG_RATE_DIV        0x30U
+#define SDR_REG_PTP_NS_LO       0x34U
+#define SDR_REG_PTP_NS_HI       0x38U
+#define SDR_REG_PTP_ADDEND      0x3CU
+#define SDR_REG_MAX_OFFSET      0x3CU
+
+#define SDR_CTRL_DMA_ENABLE     BIT(0)
+#define SDR_CTRL_ONESHOT        BIT(1)
+#define SDR_CTRL_SOFT_RESET     BIT(2)
+#define SDR_STATUS_DMA_BUSY     BIT(0)
+
+#define SDR_IRQ_BLOCK_DONE      BIT(0)
+#define SDR_IRQ_DMA_ERR         BIT(1)
+#define SDR_IRQ_SW_TRIG         BIT(6)
+#define SDR_IRQ_ALL             0x7FU
+
+#define SDR_TARGET_FCLK1_HZ     65000000UL
+#define SDR_NOMINAL_ADDEND      0x7B13B13BU /* 15.38461538 ns in Q5.27 */
+
+/* Zynq-7000 SLCR & AFI0 (S_AXI_HP0) offsets per AMD UG585 */
+#define SLCR_FPGA_RST_CTRL_OFF  0x240U
+#define SLCR_AWDT_RST_CTRL_OFF  0x24CU
+#define SLCR_FPGA_AFI0_RST_MASK (BIT(16) | BIT(12) | BIT(1) | BIT(0))
+
+#define AFI_RDCHAN_CTRL_OFF     0x000U
+#define AFI_WRCHAN_CTRL_OFF     0x014U
+#define AFI_FABRIC_WIDTH_32B    BIT(0) /* 0 = 64-bit enabled, 1 = 32-bit */
+
+struct pynq_sdr_ring_priv {
+	struct device *dev;
+	void __iomem *axi_base;
+	void __iomem *afi0_base;
+	struct regmap *slcr;
+	struct clk *axi_clk;
+	struct clk *sdr_clk;
+	phys_addr_t ring_phys;
+	resource_size_t ring_size;
+	int irq;
+	u32 hw_id;
+	u64 instance_id;
+	raw_spinlock_t reg_lock;
+	atomic64_t irq_count;
+	struct ptp_clock_info ptp_info;
+	struct ptp_clock *ptp_clk;
+	struct miscdevice miscdev;
+	bool misc_registered;
+};
+
+struct pynq_sdr_file_ctx {
+	u64 instance_id;
+	u64 seen_irq_count;
+};
+
+static DEFINE_MUTEX(pynq_sdr_inst_lock);
+static DECLARE_WAIT_QUEUE_HEAD(pynq_sdr_wq);
+static struct pynq_sdr_ring_priv *pynq_sdr_active;
+static u64 pynq_sdr_next_inst_id = 1;
+
+static u64 pynq_sdr_read_ptp_ns_locked(struct pynq_sdr_ring_priv *priv)
+{
+	u32 lo = readl(priv->axi_base + SDR_REG_PTP_NS_LO);
+	u32 hi = readl(priv->axi_base + SDR_REG_PTP_NS_HI);
+
+	return ((u64)hi << 32) | lo;
+}
+
+static void pynq_sdr_write_ptp_ns_locked(struct pynq_sdr_ring_priv *priv,
+					 u64 ns)
+{
+	writel((u32)(ns & 0xffffffffULL), priv->axi_base + SDR_REG_PTP_NS_LO);
+	writel((u32)(ns >> 32), priv->axi_base + SDR_REG_PTP_NS_HI);
+}
+
+static int pynq_sdr_ptp_adjfine(struct ptp_clock_info *ptp, long scaled_ppm)
+{
+	struct pynq_sdr_ring_priv *priv =
+		container_of(ptp, struct pynq_sdr_ring_priv, ptp_info);
+	bool neg = scaled_ppm < 0;
+	u64 sppm = neg ? (u64)(-(s64)scaled_ppm) : (u64)scaled_ppm;
+	u64 delta, addend;
+	unsigned long flags;
+
+	/*
+	 * scaled_ppm is ppm << 16:
+	 *   delta = (sppm * SDR_NOMINAL_ADDEND) / (1000000 * 65536)
+	 * Compute (sppm * SDR_NOMINAL_ADDEND) >> 16 via 128-bit helper first,
+	 * then divide by 1,000,000 (u32) with zero 32-bit divisor truncation.
+	 */
+	delta = div_u64(mul_u64_u32_shr(sppm, SDR_NOMINAL_ADDEND, 16),
+			1000000U);
+	if (neg)
+		addend = (delta < SDR_NOMINAL_ADDEND) ?
+			 (SDR_NOMINAL_ADDEND - delta) : 1ULL;
+	else
+		addend = min_t(u64, SDR_NOMINAL_ADDEND + delta, 0xffffffffULL);
+
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	writel((u32)addend, priv->axi_base + SDR_REG_PTP_ADDEND);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+	return 0;
+}
+
+static int pynq_sdr_ptp_adjtime(struct ptp_clock_info *ptp, s64 delta)
+{
+	struct pynq_sdr_ring_priv *priv =
+		container_of(ptp, struct pynq_sdr_ring_priv, ptp_info);
+	unsigned long flags;
+	s64 now;
+
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	now = (s64)pynq_sdr_read_ptp_ns_locked(priv);
+	now = max_t(s64, 0, now + delta);
+	pynq_sdr_write_ptp_ns_locked(priv, (u64)now);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+	return 0;
+}
+
+static int pynq_sdr_ptp_gettime64(struct ptp_clock_info *ptp,
+				  struct timespec64 *ts)
+{
+	struct pynq_sdr_ring_priv *priv =
+		container_of(ptp, struct pynq_sdr_ring_priv, ptp_info);
+	unsigned long flags;
+	u64 ns;
+
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	ns = pynq_sdr_read_ptp_ns_locked(priv);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+
+	*ts = ns_to_timespec64((s64)ns);
+	return 0;
+}
+
+static int pynq_sdr_ptp_settime64(struct ptp_clock_info *ptp,
+				  const struct timespec64 *ts)
+{
+	struct pynq_sdr_ring_priv *priv =
+		container_of(ptp, struct pynq_sdr_ring_priv, ptp_info);
+	unsigned long flags;
+	s64 ns = timespec64_to_ns(ts);
+
+	if (ns < 0)
+		return -EINVAL;
+
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	pynq_sdr_write_ptp_ns_locked(priv, (u64)ns);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+	return 0;
+}
+
+static irqreturn_t pynq_sdr_isr_hard(int irq, void *data)
+{
+	struct pynq_sdr_ring_priv *priv = data;
+	u32 en, pending;
+
+	raw_spin_lock(&priv->reg_lock);
+	en = readl(priv->axi_base + SDR_REG_IRQ_EN) & SDR_IRQ_ALL;
+	pending = readl(priv->axi_base + SDR_REG_IRQ_STAT) & en;
+	if (!pending) {
+		raw_spin_unlock(&priv->reg_lock);
+		return IRQ_NONE;
+	}
+	writel(pending, priv->axi_base + SDR_REG_IRQ_STAT);
+	/* Flush posted M_AXI_GP0 write so level-high IRQF2P[1] drops before EOI */
+	(void)readl(priv->axi_base + SDR_REG_IRQ_STAT);
+	raw_spin_unlock(&priv->reg_lock);
+
+	atomic64_inc(&priv->irq_count);
+	return IRQ_WAKE_THREAD;
+}
+
+static irqreturn_t pynq_sdr_isr_thread(int irq, void *data)
+{
+	(void)irq;
+	(void)data;
+	wake_up_interruptible(&pynq_sdr_wq);
+	return IRQ_HANDLED;
+}
+
+static void pynq_sdr_quiesce_dma(struct pynq_sdr_ring_priv *priv)
+{
+	unsigned long flags;
+	unsigned int tries;
+
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	writel(0U, priv->axi_base + SDR_REG_CTRL);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+
+	/* Allow any in-flight 16-beat S_AXI_HP0 burst (~250 ns) to complete */
+	for (tries = 0; tries < 200; tries++) {
+		if (!(readl(priv->axi_base + SDR_REG_STATUS) & SDR_STATUS_DMA_BUSY))
+			break;
+		udelay(5);
+	}
+}
+
+static int pynq_sdr_open(struct inode *inode, struct file *filp)
+{
+	struct pynq_sdr_file_ctx *ctx;
+
+	(void)inode;
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+
+	mutex_lock(&pynq_sdr_inst_lock);
+	if (!pynq_sdr_active) {
+		mutex_unlock(&pynq_sdr_inst_lock);
+		kfree(ctx);
+		return -ENODEV;
+	}
+	ctx->instance_id = pynq_sdr_active->instance_id;
+	ctx->seen_irq_count = (u64)atomic64_read(&pynq_sdr_active->irq_count);
+	filp->private_data = ctx;
+	mutex_unlock(&pynq_sdr_inst_lock);
+	return 0;
+}
+
+static int pynq_sdr_release(struct inode *inode, struct file *filp)
+{
+	(void)inode;
+	kfree(filp->private_data);
+	filp->private_data = NULL;
+	return 0;
+}
+
+static __poll_t pynq_sdr_poll(struct file *filp, poll_table *wait)
+{
+	struct pynq_sdr_file_ctx *ctx = filp->private_data;
+	struct pynq_sdr_ring_priv *priv;
+	__poll_t mask = 0;
+
+	/*
+	 * Register on static module-lifetime waitqueue so unbinding the DT
+	 * overlay while a task sleeps in poll/epoll can never touch freed devm
+	 * memory.
+	 */
+	poll_wait(filp, &pynq_sdr_wq, wait);
+
+	mutex_lock(&pynq_sdr_inst_lock);
+	priv = pynq_sdr_active;
+	if (!priv || priv->instance_id != ctx->instance_id) {
+		mutex_unlock(&pynq_sdr_inst_lock);
+		return EPOLLERR | EPOLLHUP;
+	}
+	if ((u64)atomic64_read(&priv->irq_count) != ctx->seen_irq_count)
+		mask |= EPOLLIN | EPOLLRDNORM;
+	mutex_unlock(&pynq_sdr_inst_lock);
+
+	return mask;
+}
+
+static int pynq_sdr_mmap(struct file *filp, struct vm_area_struct *vma)
+{
+	struct pynq_sdr_file_ctx *ctx = filp->private_data;
+	struct pynq_sdr_ring_priv *priv;
+	unsigned long vsize = vma->vm_end - vma->vm_start;
+	unsigned long byte_off;
+	phys_addr_t ring_phys;
+	resource_size_t ring_size;
+
+	if (vsize == 0)
+		return -EINVAL;
+
+	mutex_lock(&pynq_sdr_inst_lock);
+	priv = pynq_sdr_active;
+	if (!priv || priv->instance_id != ctx->instance_id) {
+		mutex_unlock(&pynq_sdr_inst_lock);
+		return -ENODEV;
+	}
+	ring_phys = priv->ring_phys;
+	ring_size = priv->ring_size;
+	mutex_unlock(&pynq_sdr_inst_lock);
+
+	if (vma->vm_pgoff > (ring_size >> PAGE_SHIFT))
+		return -EINVAL;
+	byte_off = vma->vm_pgoff << PAGE_SHIFT;
+	if (vsize > ring_size - byte_off)
+		return -EINVAL;
+
+	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
+	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+
+	return remap_pfn_range(vma, vma->vm_start,
+			       (ring_phys >> PAGE_SHIFT) + vma->vm_pgoff,
+			       vsize, vma->vm_page_prot);
+}
+
+static long pynq_sdr_ioctl(struct file *filp, unsigned int cmd,
+			   unsigned long arg)
+{
+	struct pynq_sdr_file_ctx *ctx = filp->private_data;
+	struct pynq_sdr_ring_priv *priv;
+	unsigned long flags;
+
+	/*
+	 * Perform all copy_from_user / copy_to_user outside pynq_sdr_inst_lock
+	 * to prevent ABBA lock inversion against current->mm->mmap_lock.
+	 */
+	switch (cmd) {
+	case PYNQ_SDR_IOC_GET_INFO: {
+		struct pynq_sdr_ring_info info;
+
+		memset(&info, 0, sizeof(info));
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		info.hw_id = priv->hw_id;
+		info.fclk1_hz = (u32)clk_get_rate(priv->sdr_clk);
+		info.ring_phys_base = (u32)priv->ring_phys;
+		info.ring_size_bytes = (u32)priv->ring_size;
+		info.afi0_rdchan_ctrl = readl(priv->afi0_base + AFI_RDCHAN_CTRL_OFF);
+		info.afi0_wrchan_ctrl = readl(priv->afi0_base + AFI_WRCHAN_CTRL_OFF);
+		info.phc_index = priv->ptp_clk ? ptp_clock_index(priv->ptp_clk) : -1;
+		mutex_unlock(&pynq_sdr_inst_lock);
+
+		if (copy_to_user((void __user *)arg, &info, sizeof(info)))
+			return -EFAULT;
+		return 0;
+	}
+
+	case PYNQ_SDR_IOC_START: {
+		struct pynq_sdr_ring_start cfg;
+		u32 rsize, rmask, ctrl;
+
+		if (copy_from_user(&cfg, (const void __user *)arg, sizeof(cfg)))
+			return -EFAULT;
+		if (cfg.target_bursts == 0U)
+			return -EINVAL;
+
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		rsize = cfg.ring_size_bytes ? cfg.ring_size_bytes :
+			(u32)priv->ring_size;
+		if (rsize < 256U || rsize > (u32)priv->ring_size ||
+		    (rsize & (rsize - 1U)) != 0U) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -EINVAL;
+		}
+		rmask = (rsize - 1U) & ~0x7fU;
+
+		pynq_sdr_quiesce_dma(priv);
+		raw_spin_lock_irqsave(&priv->reg_lock, flags);
+		writel(SDR_CTRL_SOFT_RESET, priv->axi_base + SDR_REG_CTRL);
+		writel(SDR_IRQ_ALL, priv->axi_base + SDR_REG_IRQ_STAT);
+		writel((u32)priv->ring_phys, priv->axi_base + SDR_REG_RING_BASE);
+		writel(rmask, priv->axi_base + SDR_REG_RING_MASK);
+		writel(cfg.target_bursts, priv->axi_base + SDR_REG_TARGET_BURSTS);
+		writel(cfg.rate_div, priv->axi_base + SDR_REG_RATE_DIV);
+		writel(SDR_IRQ_BLOCK_DONE | SDR_IRQ_DMA_ERR | SDR_IRQ_SW_TRIG,
+		       priv->axi_base + SDR_REG_IRQ_EN);
+		ctx->seen_irq_count = (u64)atomic64_read(&priv->irq_count);
+		ctrl = SDR_CTRL_DMA_ENABLE |
+		       (cfg.oneshot ? SDR_CTRL_ONESHOT : 0U);
+		writel(ctrl, priv->axi_base + SDR_REG_CTRL);
+		raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+		mutex_unlock(&pynq_sdr_inst_lock);
+		return 0;
+	}
+
+	case PYNQ_SDR_IOC_STOP:
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		pynq_sdr_quiesce_dma(priv);
+		mutex_unlock(&pynq_sdr_inst_lock);
+		return 0;
+
+	case PYNQ_SDR_IOC_GET_STATUS: {
+		struct pynq_sdr_ring_status st;
+
+		memset(&st, 0, sizeof(st));
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		raw_spin_lock_irqsave(&priv->reg_lock, flags);
+		st.status_reg = readl(priv->axi_base + SDR_REG_STATUS);
+		st.wr_offset = readl(priv->axi_base + SDR_REG_WR_OFFSET);
+		st.burst_count = readl(priv->axi_base + SDR_REG_BURST_COUNT);
+		st.clk_counter = readl(priv->axi_base + SDR_REG_CLK_COUNT);
+		st.ptp_ns = pynq_sdr_read_ptp_ns_locked(priv);
+		raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+		st.irq_count = (u64)atomic64_read(&priv->irq_count);
+		ctx->seen_irq_count = st.irq_count;
+		mutex_unlock(&pynq_sdr_inst_lock);
+
+		if (copy_to_user((void __user *)arg, &st, sizeof(st)))
+			return -EFAULT;
+		return 0;
+	}
+
+	case PYNQ_SDR_IOC_REG_READ: {
+		struct pynq_sdr_reg_io rio;
+
+		if (copy_from_user(&rio, (const void __user *)arg, sizeof(rio)))
+			return -EFAULT;
+		if ((rio.offset & 0x3U) != 0U || rio.offset > SDR_REG_MAX_OFFSET)
+			return -EINVAL;
+
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		raw_spin_lock_irqsave(&priv->reg_lock, flags);
+		rio.value = readl(priv->axi_base + rio.offset);
+		raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+		mutex_unlock(&pynq_sdr_inst_lock);
+
+		if (copy_to_user((void __user *)arg, &rio, sizeof(rio)))
+			return -EFAULT;
+		return 0;
+	}
+
+	case PYNQ_SDR_IOC_REG_WRITE: {
+		struct pynq_sdr_reg_io rio;
+
+		if (copy_from_user(&rio, (const void __user *)arg, sizeof(rio)))
+			return -EFAULT;
+		if ((rio.offset & 0x3U) != 0U || rio.offset > SDR_REG_MAX_OFFSET ||
+		    rio.offset == SDR_REG_ID || rio.offset == SDR_REG_STATUS ||
+		    rio.offset == SDR_REG_CLK_COUNT ||
+		    rio.offset == SDR_REG_RING_BASE ||
+		    rio.offset == SDR_REG_RING_MASK ||
+		    rio.offset == SDR_REG_WR_OFFSET ||
+		    rio.offset == SDR_REG_BURST_COUNT)
+			return -EINVAL;
+
+		mutex_lock(&pynq_sdr_inst_lock);
+		priv = pynq_sdr_active;
+		if (!priv || priv->instance_id != ctx->instance_id) {
+			mutex_unlock(&pynq_sdr_inst_lock);
+			return -ENODEV;
+		}
+		if (rio.offset == SDR_REG_CTRL && (rio.value & SDR_CTRL_SOFT_RESET))
+			pynq_sdr_quiesce_dma(priv);
+		raw_spin_lock_irqsave(&priv->reg_lock, flags);
+		writel(rio.value, priv->axi_base + rio.offset);
+		raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+		mutex_unlock(&pynq_sdr_inst_lock);
+		return 0;
+	}
+
+	default:
+		return -ENOTTY;
+	}
+}
+
+static const struct file_operations pynq_sdr_fops = {
+	.owner          = THIS_MODULE,
+	.open           = pynq_sdr_open,
+	.release        = pynq_sdr_release,
+	.poll           = pynq_sdr_poll,
+	.mmap           = pynq_sdr_mmap,
+	.unlocked_ioctl = pynq_sdr_ioctl,
+	.llseek         = noop_llseek,
+};
+
+static int pynq_sdr_configure_fclk1(struct device *dev,
+				    struct pynq_sdr_ring_priv *priv)
+{
+	struct clk *armpll, *div1, *div0, *mux;
+	unsigned long rate;
+	int ret;
+
+	priv->axi_clk = devm_clk_get_enabled(dev, "s_axi_aclk");
+	if (IS_ERR(priv->axi_clk))
+		return dev_err_probe(dev, PTR_ERR(priv->axi_clk),
+				     "failed to enable s_axi_aclk\n");
+
+	priv->sdr_clk = devm_clk_get(dev, "sdr_clk");
+	if (IS_ERR(priv->sdr_clk))
+		return dev_err_probe(dev, PTR_ERR(priv->sdr_clk),
+				     "failed to get sdr_clk (fclk1)\n");
+
+	/*
+	 * Zynq FCLK muxes register with CLK_SET_RATE_NO_REPARENT. Reparent
+	 * fclk1_mux (fclk1 -> fclk1_div1 -> fclk1_div0 -> fclk1_mux) to ARMPLL
+	 * (1300 MHz) so 1300 MHz / 20 yields an exact 65,000,000 Hz clock.
+	 */
+	armpll = devm_clk_get_optional(dev, "armpll");
+	if (IS_ERR(armpll))
+		return dev_err_probe(dev, PTR_ERR(armpll),
+				     "failed to get armpll\n");
+	if (armpll) {
+		div1 = clk_get_parent(priv->sdr_clk);
+		div0 = div1 ? clk_get_parent(div1) : NULL;
+		mux = div0 ? clk_get_parent(div0) : NULL;
+		if (mux) {
+			ret = clk_set_parent(mux, armpll);
+			if (ret)
+				return dev_err_probe(dev, ret,
+						     "failed to reparent fclk1_mux to armpll\n");
+		}
+	}
+
+	ret = clk_set_rate(priv->sdr_clk, SDR_TARGET_FCLK1_HZ);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to set FCLK1 rate to %lu Hz\n",
+				     SDR_TARGET_FCLK1_HZ);
+
+	ret = clk_prepare_enable(priv->sdr_clk);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to enable sdr_clk\n");
+
+	rate = clk_get_rate(priv->sdr_clk);
+	if (rate != SDR_TARGET_FCLK1_HZ) {
+		clk_disable_unprepare(priv->sdr_clk);
+		return dev_err_probe(dev, -EINVAL,
+				     "unexpected FCLK1 rate %lu Hz (expected %lu Hz)\n",
+				     rate, SDR_TARGET_FCLK1_HZ);
+	}
+	return 0;
+}
+
+static int pynq_sdr_configure_afi0(struct device *dev,
+				   struct pynq_sdr_ring_priv *priv)
+{
+	u32 rd_ctrl, wr_ctrl;
+	int ret;
+
+	priv->slcr = syscon_regmap_lookup_by_phandle(dev->of_node, "syscon");
+	if (IS_ERR(priv->slcr))
+		return dev_err_probe(dev, PTR_ERR(priv->slcr),
+				     "failed to lookup SLCR syscon\n");
+
+	/*
+	 * Per AMD UG585, S_AXI_HP0 (AFI0) AXI/interconnect resets reside in
+	 * SLCR.FPGA_RST_CTRL (0x240) and must be cleared before accessing AFI0
+	 * registers at 0xF8008000; also ensure 0x24C bit 0 stays deasserted.
+	 */
+	ret = regmap_update_bits(priv->slcr, SLCR_FPGA_RST_CTRL_OFF,
+				 SLCR_FPGA_AFI0_RST_MASK, 0U);
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(priv->slcr, SLCR_AWDT_RST_CTRL_OFF, 0x1U, 0U);
+	if (ret)
+		return ret;
+
+	/* Configure S_AXI_HP0 (AFI0) read & write channels for 64-bit width (bit 0 = 0) */
+	rd_ctrl = readl(priv->afi0_base + AFI_RDCHAN_CTRL_OFF);
+	rd_ctrl &= ~AFI_FABRIC_WIDTH_32B;
+	writel(rd_ctrl, priv->afi0_base + AFI_RDCHAN_CTRL_OFF);
+
+	wr_ctrl = readl(priv->afi0_base + AFI_WRCHAN_CTRL_OFF);
+	wr_ctrl &= ~AFI_FABRIC_WIDTH_32B;
+	writel(wr_ctrl, priv->afi0_base + AFI_WRCHAN_CTRL_OFF);
+
+	rd_ctrl = readl(priv->afi0_base + AFI_RDCHAN_CTRL_OFF);
+	wr_ctrl = readl(priv->afi0_base + AFI_WRCHAN_CTRL_OFF);
+	if ((rd_ctrl & AFI_FABRIC_WIDTH_32B) || (wr_ctrl & AFI_FABRIC_WIDTH_32B))
+		return dev_err_probe(dev, -EIO,
+				     "AFI0 64-bit width config failed (rd=0x%x wr=0x%x)\n",
+				     rd_ctrl, wr_ctrl);
+
+	return 0;
+}
+
+static int pynq_sdr_ring_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct pynq_sdr_ring_priv *priv;
+	struct device_node *mem_np;
+	struct resource mem_res;
+	struct timespec64 now;
+	int ret;
+
+	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	priv->dev = dev;
+	raw_spin_lock_init(&priv->reg_lock);
+	atomic64_set(&priv->irq_count, 0);
+
+	mem_np = of_parse_phandle(dev->of_node, "memory-region", 0);
+	if (!mem_np)
+		return dev_err_probe(dev, -ENODEV, "missing memory-region phandle\n");
+	ret = of_address_to_resource(mem_np, 0, &mem_res);
+	of_node_put(mem_np);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to parse memory-region\n");
+
+	priv->ring_phys = mem_res.start;
+	priv->ring_size = resource_size(&mem_res);
+	if ((priv->ring_phys & ~PAGE_MASK) || (priv->ring_size & ~PAGE_MASK) ||
+	    priv->ring_phys < 0x1c000000ULL ||
+	    priv->ring_phys + priv->ring_size > 0x1e000000ULL)
+		return dev_err_probe(dev, -EINVAL,
+				     "unexpected sdr_dma_ring region %pa size %pa\n",
+				     &priv->ring_phys, &priv->ring_size);
+
+	priv->axi_base = devm_platform_ioremap_resource_byname(pdev, "axi_ctrl");
+	if (IS_ERR(priv->axi_base))
+		return PTR_ERR(priv->axi_base);
+
+	priv->afi0_base = devm_platform_ioremap_resource_byname(pdev, "afi0");
+	if (IS_ERR(priv->afi0_base))
+		return PTR_ERR(priv->afi0_base);
+
+	ret = pynq_sdr_configure_fclk1(dev, priv);
+	if (ret)
+		return ret;
+
+	ret = pynq_sdr_configure_afi0(dev, priv);
+	if (ret)
+		goto err_clk;
+
+	udelay(5);
+	priv->hw_id = readl(priv->axi_base + SDR_REG_ID);
+	if (priv->hw_id != PYNQ_SDR_RING_MAGIC_ID) {
+		ret = dev_err_probe(dev, -ENODEV,
+				    "unexpected SDR ID 0x%08x (expected 0x%08x)\n",
+				    priv->hw_id, PYNQ_SDR_RING_MAGIC_ID);
+		goto err_clk;
+	}
+
+	/* Quiesce DMA and initialize hardware PHC to current CLOCK_REALTIME */
+	writel(0U, priv->axi_base + SDR_REG_CTRL);
+	writel(SDR_CTRL_SOFT_RESET, priv->axi_base + SDR_REG_CTRL);
+	writel(0U, priv->axi_base + SDR_REG_IRQ_EN);
+	writel(SDR_IRQ_ALL, priv->axi_base + SDR_REG_IRQ_STAT);
+	writel((u32)priv->ring_phys, priv->axi_base + SDR_REG_RING_BASE);
+	writel(((u32)priv->ring_size - 1U) & ~0x7fU,
+	       priv->axi_base + SDR_REG_RING_MASK);
+	writel(SDR_NOMINAL_ADDEND, priv->axi_base + SDR_REG_PTP_ADDEND);
+	ktime_get_real_ts64(&now);
+	pynq_sdr_write_ptp_ns_locked(priv, (u64)timespec64_to_ns(&now));
+
+	priv->irq = platform_get_irq(pdev, 0);
+	if (priv->irq < 0) {
+		ret = priv->irq;
+		goto err_clk;
+	}
+
+	ret = devm_request_threaded_irq(dev, priv->irq,
+					pynq_sdr_isr_hard,
+					pynq_sdr_isr_thread,
+					IRQF_ONESHOT,
+					dev_name(dev), priv);
+	if (ret) {
+		dev_err_probe(dev, ret, "failed to request IRQ %d\n", priv->irq);
+		goto err_clk;
+	}
+
+	priv->ptp_info.owner = THIS_MODULE;
+	strscpy(priv->ptp_info.name, "pynq-sdr-phc", sizeof(priv->ptp_info.name));
+	priv->ptp_info.max_adj = 50000000;
+	priv->ptp_info.adjfine = pynq_sdr_ptp_adjfine;
+	priv->ptp_info.adjtime = pynq_sdr_ptp_adjtime;
+	priv->ptp_info.gettime64 = pynq_sdr_ptp_gettime64;
+	priv->ptp_info.settime64 = pynq_sdr_ptp_settime64;
+
+	priv->ptp_clk = ptp_clock_register(&priv->ptp_info, dev);
+	if (IS_ERR(priv->ptp_clk)) {
+		ret = dev_err_probe(dev, PTR_ERR(priv->ptp_clk),
+				    "failed to register PTP clock\n");
+		priv->ptp_clk = NULL;
+		goto err_clk;
+	}
+
+	mutex_lock(&pynq_sdr_inst_lock);
+	if (pynq_sdr_active) {
+		mutex_unlock(&pynq_sdr_inst_lock);
+		ret = -EBUSY;
+		goto err_ptp;
+	}
+	priv->instance_id = pynq_sdr_next_inst_id++;
+	pynq_sdr_active = priv;
+	mutex_unlock(&pynq_sdr_inst_lock);
+
+	priv->miscdev.minor = MISC_DYNAMIC_MINOR;
+	priv->miscdev.name = "pynq-sdr-ring";
+	priv->miscdev.fops = &pynq_sdr_fops;
+	priv->miscdev.parent = dev;
+
+	ret = misc_register(&priv->miscdev);
+	if (ret) {
+		dev_err_probe(dev, ret, "failed to register /dev/pynq-sdr-ring\n");
+		goto err_active;
+	}
+	priv->misc_registered = true;
+	platform_set_drvdata(pdev, priv);
+
+	dev_info(dev,
+		 "probed OpenXC7 SDR ring ('SDR1', FCLK1=%lu Hz, ring=%pa+%pa, AFI0=64-bit, ptp%d, irq=%d)\n",
+		 clk_get_rate(priv->sdr_clk), &priv->ring_phys, &priv->ring_size,
+		 priv->ptp_clk ? ptp_clock_index(priv->ptp_clk) : -1, priv->irq);
+	return 0;
+
+err_active:
+	mutex_lock(&pynq_sdr_inst_lock);
+	pynq_sdr_active = NULL;
+	mutex_unlock(&pynq_sdr_inst_lock);
+err_ptp:
+	if (priv->ptp_clk)
+		ptp_clock_unregister(priv->ptp_clk);
+err_clk:
+	clk_disable_unprepare(priv->sdr_clk);
+	return ret;
+}
+
+static void pynq_sdr_ring_remove(struct platform_device *pdev)
+{
+	struct pynq_sdr_ring_priv *priv = platform_get_drvdata(pdev);
+	unsigned long flags;
+
+	/*
+	 * Unpublish instance under pynq_sdr_inst_lock FIRST so all in-flight
+	 * ioctls drain and no subsequent fops call can re-enable DMA.
+	 */
+	mutex_lock(&pynq_sdr_inst_lock);
+	pynq_sdr_active = NULL;
+	mutex_unlock(&pynq_sdr_inst_lock);
+
+	pynq_sdr_quiesce_dma(priv);
+	raw_spin_lock_irqsave(&priv->reg_lock, flags);
+	writel(0U, priv->axi_base + SDR_REG_IRQ_EN);
+	writel(SDR_IRQ_ALL, priv->axi_base + SDR_REG_IRQ_STAT);
+	(void)readl(priv->axi_base + SDR_REG_IRQ_STAT);
+	raw_spin_unlock_irqrestore(&priv->reg_lock, flags);
+
+	wake_up_interruptible_all(&pynq_sdr_wq);
+
+	if (priv->misc_registered)
+		misc_deregister(&priv->miscdev);
+	if (priv->ptp_clk)
+		ptp_clock_unregister(priv->ptp_clk);
+
+	/* Free IRQ before stopping sdr_clk (which clocks both GP0 and HP0) */
+	devm_free_irq(&pdev->dev, priv->irq, priv);
+	clk_disable_unprepare(priv->sdr_clk);
+}
+
+static const struct of_device_id pynq_sdr_ring_of_match[] = {
+	{ .compatible = "openxc7,pynq-z1-sdr-ring-1.0" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, pynq_sdr_ring_of_match);
+
+static struct platform_driver pynq_sdr_ring_driver = {
+	.probe  = pynq_sdr_ring_probe,
+	.remove = pynq_sdr_ring_remove,
+	.driver = {
+		.name           = "pynq-sdr-ring",
+		.of_match_table = pynq_sdr_ring_of_match,
+	},
+};
+module_platform_driver(pynq_sdr_ring_driver);
+
+MODULE_DESCRIPTION("Zynq-7000 DIY FPGA SDR S_AXI_HP0 ring DMA and PHC driver");
+MODULE_LICENSE("GPL");
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/pynq-sdr-ring/files/pynq_sdr_ring_uapi.h"
+/* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
+#ifndef _PYNQ_SDR_RING_UAPI_H
+#define _PYNQ_SDR_RING_UAPI_H
+
+#include <linux/ioctl.h>
+#include <linux/types.h>
+
+#define PYNQ_SDR_RING_MAGIC_ID  0x53445231U /* "SDR1" */
+
+struct pynq_sdr_ring_info {
+	__u32 hw_id;
+	__u32 fclk1_hz;
+	__u32 ring_phys_base;
+	__u32 ring_size_bytes;
+	__u32 afi0_rdchan_ctrl;
+	__u32 afi0_wrchan_ctrl;
+	__s32 phc_index;
+	__u32 reserved;
+};
+
+struct pynq_sdr_ring_start {
+	__u32 ring_size_bytes;
+	__u32 target_bursts;
+	__u32 rate_div;
+	__u32 oneshot;
+};
+
+struct pynq_sdr_ring_status {
+	__u32 status_reg;
+	__u32 wr_offset;
+	__u32 burst_count;
+	__u32 clk_counter;
+	__u64 irq_count;
+	__u64 ptp_ns;
+};
+
+struct pynq_sdr_reg_io {
+	__u32 offset;
+	__u32 value;
+};
+
+#define PYNQ_SDR_IOC_MAGIC       'S'
+#define PYNQ_SDR_IOC_GET_INFO    _IOR(PYNQ_SDR_IOC_MAGIC, 0x01, struct pynq_sdr_ring_info)
+#define PYNQ_SDR_IOC_START       _IOW(PYNQ_SDR_IOC_MAGIC, 0x02, struct pynq_sdr_ring_start)
+#define PYNQ_SDR_IOC_STOP        _IO(PYNQ_SDR_IOC_MAGIC,  0x03)
+#define PYNQ_SDR_IOC_GET_STATUS  _IOR(PYNQ_SDR_IOC_MAGIC, 0x04, struct pynq_sdr_ring_status)
+#define PYNQ_SDR_IOC_REG_READ    _IOWR(PYNQ_SDR_IOC_MAGIC, 0x05, struct pynq_sdr_reg_io)
+#define PYNQ_SDR_IOC_REG_WRITE   _IOW(PYNQ_SDR_IOC_MAGIC, 0x06, struct pynq_sdr_reg_io)
+
+#endif /* _PYNQ_SDR_RING_UAPI_H */
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-kernel/pynq-sdr-ring/pynq-sdr-ring_1.0.bb"
+SUMMARY = "Zynq-7000 DIY FPGA SDR S_AXI_HP0 DMA ring buffer and IEEE-1588 PHC kernel module"
+LICENSE = "GPL-2.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
+COMPATIBLE_MACHINE = "^pynq-z1$"
+
+inherit module
+
+SRC_URI = "file://Makefile \
+    file://pynq_sdr_ring_uapi.h \
+    file://pynq_sdr_ring.c"
+
+S = "${WORKDIR}"
+SOURCE_DATE_EPOCH = "${SOURCE_DATE_EPOCH_FALLBACK}"
+
+RPROVIDES:${PN} += "kernel-module-pynq-sdr-ring"
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-rt/rt-tests/rt-tests_%.bbappend"
+# Strip any Python helper scripts so file-rdeps never pulls python3 into target rootfs.
+EXTRA_OEMAKE += "PYLIB=''"
+PTEST_ENABLED = "0"
+RDEPENDS:${PN}-ptest = ""
+
+do_install:append() {
+    rm -rf "${D}${libdir}/python"*
+    rm -f "${D}${bindir}"/*.py "${D}${sbindir}"/*.py
+    rm -f "${D}${bindir}/hwlatdetect" "${D}${sbindir}/hwlatdetect"
+    rm -f "${D}${bindir}/get_cyclictest_snapshot" "${D}${sbindir}/get_cyclictest_snapshot"
+    for f in "${D}${bindir}"/* "${D}${sbindir}"/*; do
+        [ -f "$f" ] || continue
+        if head -n 1 "$f" | grep -qi 'python'; then
+            rm -f "$f"
+        fi
+    done
+}
+PYNQ_EOF
+
   cat <<'PYNQ_EOF' > "$LAYER/recipes-support/chrony/chrony_%.bbappend"
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
@@ -6606,6 +9777,82 @@ makestep 1.0 3
 driftfile /var/lib/chrony/drift
 rtcsync
 cmdport 0
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-support/libiio/files/iiod.init"
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          iiod
+# Required-Start:    $network $remote_fs
+# Required-Stop:     $network $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Industrial I/O network daemon
+### END INIT INFO
+
+DAEMON="/usr/sbin/iiod"
+PIDFILE="/run/iiod.pid"
+IIOD_OPTS=""
+
+[ -r /etc/default/iiod ] && . /etc/default/iiod
+
+test -x "$DAEMON" || exit 0
+
+case "$1" in
+    start)
+        # shellcheck disable=SC2086
+        start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- $IIOD_OPTS
+        ;;
+    stop)
+        start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" || true
+        rm -f "$PIDFILE"
+        ;;
+    restart|reload|force-reload)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "iiod is running (pid $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        echo "iiod is not running"
+        exit 3
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}" >&2
+        exit 1
+        ;;
+esac
+PYNQ_EOF
+
+  cat <<'PYNQ_EOF' > "$LAYER/recipes-support/libiio/libiio_%.bbappend"
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+
+SRC_URI:append = " file://iiod.init"
+
+# Strictly disable Python bindings and DNS-SD bloat so python3 never enters target rootfs
+PACKAGECONFIG:remove = "libiio-python3 dnssd"
+EXTRA_OECMAKE:append = " -DPYTHON_BINDINGS=OFF -DCPP_BINDINGS=OFF"
+RDEPENDS:${PN}-python3 = ""
+ALLOW_EMPTY:${PN}-python3 = "1"
+
+inherit update-rc.d
+
+INITSCRIPT_PACKAGES = "${PN}-iiod"
+INITSCRIPT_NAME:${PN}-iiod = "iiod"
+INITSCRIPT_PARAMS:${PN}-iiod = "defaults 90 10"
+
+FILES:${PN}-iiod += "${sysconfdir}/init.d/iiod"
+
+do_install:append() {
+    if [ -n "${PYTHON_SITEPACKAGES_DIR}" ]; then
+        rm -rf "${D}${PYTHON_SITEPACKAGES_DIR}"
+    fi
+    rm -rf "${D}${libdir}/python"*
+    install -Dm 0755 "${WORKDIR}/iiod.init" "${D}${sysconfdir}/init.d/iiod"
+}
 PYNQ_EOF
 
   cat <<'PYNQ_EOF' > "$LAYER/scripts/stage-boot.sh"

@@ -855,9 +855,11 @@ reproducibility requires successful comparison of independent builds.
 3. **ALSA PCM streaming audio:** tone PWM and windowed PDM bit-density sysfs
    attributes are implemented, without a CIC decimator and ALSA DMA driver for
    `.wav` capture/playback.
-4. **Arduino A0..A5 analog inputs:** internal die XADC telemetry works, while
-   external pins A0..A5 are currently routed as 3.3 V digital EMIO GPIOs rather
-   than differential VAUX analog pairs.
+4. **Overlay-selected Arduino A0..A5 mode:** in `pynq-z1-axi-led.dtbo`, pins
+   A0..A5 operate as 3.3 V digital EMIO GPIOs, whereas `pynq-z1-sdr.dtbo`
+   disconnects the digital buffers and enables Bank 35 `RIOB33` analog
+   pass-transistors for unshunted `vaux1`, `vaux9`, `vaux6`, `vaux15`, `vaux5`,
+   and `vaux13` measurements via PS-XADC and `iiod`.
 5. **PYNQ software stack and MicroBlaze IOPs:** instead of Ubuntu, `apt`,
    Jupyter, the Python `pynq` library (XRT/CMA), and three soft-core MicroBlaze
    processors, expansion headers expose standard Linux kernel interfaces

@@ -23,6 +23,17 @@
 		reg = <0x00000000 0x20000000>;
 	};
 
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		sdr_dma_ring: buffer@1c000000 {
+			no-map;
+			reg = <0x1c000000 0x02000000>;
+		};
+	};
+
 	chosen {
 		bootargs = "root=/dev/mmcblk0p2 rw rootfstype=ext4 rootwait devtmpfs.mount=1 clk_ignore_unused";
 		stdout-path = "serial0:115200n8";
@@ -47,6 +58,45 @@
 
 &adc {
 	status = "okay";
+
+	/*
+	 * PYNQ-Z1 Arduino analog header A0..A5 routed via 2.32k/1.00k divider
+	 * to Bank 35 differential VAUX pairs (xlnx,channels reg = vaux_idx + 1):
+	 *   A0 -> VAUX1  (E17/D18) -> reg = <2>
+	 *   A4 -> VAUX5  (J20/H20) -> reg = <6>
+	 *   A2 -> VAUX6  (K14/J14) -> reg = <7>
+	 *   A1 -> VAUX9  (E18/E19) -> reg = <10>
+	 *   A5 -> VAUX13 (G19/G20) -> reg = <14>
+	 *   A3 -> VAUX15 (K16/J16) -> reg = <16>
+	 */
+	xlnx,channels {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		channel@2 {
+			reg = <2>;
+		};
+
+		channel@6 {
+			reg = <6>;
+		};
+
+		channel@7 {
+			reg = <7>;
+		};
+
+		channel@10 {
+			reg = <10>;
+		};
+
+		channel@14 {
+			reg = <14>;
+		};
+
+		channel@16 {
+			reg = <16>;
+		};
+	};
 };
 
 &watchdog0 {

@@ -4,7 +4,13 @@ SUMMARY = "Hardened PYNQ-Z1 image without debug-tweaks, with custom SPL, DT over
 
 IMAGE_FEATURES:remove = "debug-tweaks empty-root-password allow-empty-password allow-root-login serial-autologin-root post-install-logging"
 
-IMAGE_INSTALL:append = " pynq-axi-check-sysfs pynq-axi-led pynq-z1-axi-led-fpga pynq-z1-linux-dtb pynq-hardening pynq-ab-update sudo memtester"
+IMAGE_INSTALL:append = " \
+    pynq-axi-check-sysfs pynq-axi-led pynq-z1-axi-led-fpga \
+    pynq-sdr-ring pynq-z1-sdr-fpga pynq-z1-linux-dtb pynq-hardening \
+    pynq-ab-update sudo memtester \
+    libiio libiio-iiod libiio-tests linuxptp libgpiod-tools \
+    i2c-tools spidev-test ethtool rt-tests \
+"
 
 IMAGE_FSTYPES += "wic"
 IMAGE_BOOT_FILES = "pynq-z1-spl-release/boot.bin;BOOT.BIN \
@@ -59,6 +65,11 @@ pynq_configure_release_security() {
         bbfatal "/dev/mem bench tool pynq-axi-check must not be in release image"
     test -x "${IMAGE_ROOTFS}${bindir}/pynq-axi-sysfs-check" || \
         bbfatal "Missing pynq-axi-sysfs-check in release image"
+    test -x "${IMAGE_ROOTFS}${bindir}/pynq-sdr-check" || \
+        bbfatal "Missing pynq-sdr-check in release image"
+    if find "${IMAGE_ROOTFS}${bindir}" "${IMAGE_ROOTFS}${libdir}" -maxdepth 2 -name 'python3*' 2>/dev/null | grep -q .; then
+        bbfatal "python3 must not be present in release SDR rootfs"
+    fi
 }
 
 ROOTFS_POSTPROCESS_COMMAND:append = "; pynq_configure_release_security;"

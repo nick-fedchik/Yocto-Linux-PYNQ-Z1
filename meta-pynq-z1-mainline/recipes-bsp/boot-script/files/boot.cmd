@@ -1,4 +1,6 @@
 # Load optional per-board MAC and optional PL bitstream, then boot FIT.
+# Keep relocated FDT below 0x0f000000 so reserved-memory 0x1c000000..0x1dffffff stays free.
+setenv fdt_high 0x0f000000
 setenv bootargs
 setenv board_ethaddr
 setenv pl_enable_axi

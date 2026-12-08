@@ -48,7 +48,7 @@ struct pynq_axi_led_priv {
 	struct device *dev;
 	void __iomem *base;
 	struct clk *clk;
-	spinlock_t lock;
+	raw_spinlock_t lock;
 	int irq;
 	u32 id_val;
 	u64 irq_count;
@@ -65,7 +65,7 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 	unsigned long flags;
 	u32 reg_val;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	if (chan->is_pwm) {
 		u32 duty = min_t(u32, (u32)value, 255U);
 
@@ -85,7 +85,7 @@ static void pynq_axi_led_brightness_set(struct led_classdev *led_cdev,
 			reg_val &= ~bit;
 		writel(reg_val, priv->base + PYNQ_AXI_REG_CTRL);
 	}
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 }
 
 static enum led_brightness
@@ -188,12 +188,12 @@ static ssize_t led_hw_mode_store(struct device *dev,
 	if (hw_mask > 0xfU)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	ctrl = readl(priv->base + PYNQ_AXI_REG_CTRL);
 	ctrl &= ~0xf0U;
 	ctrl |= ((~hw_mask) & 0xfU) << 4;
 	writel(ctrl, priv->base + PYNQ_AXI_REG_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return count;
 }
@@ -230,9 +230,9 @@ static ssize_t irq_count_show(struct device *dev, struct device_attribute *attr,
 	unsigned long flags;
 	u64 cnt;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	cnt = priv->irq_count;
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return sysfs_emit(buf, "%llu\n", cnt);
 }
@@ -245,9 +245,9 @@ static ssize_t irq_last_events_show(struct device *dev,
 	unsigned long flags;
 	u32 ev;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	ev = priv->last_irq_events;
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 
 	return sysfs_emit(buf, "0x%02x\n", ev);
 }
@@ -277,9 +277,9 @@ static ssize_t irq_enable_store(struct device *dev,
 	if (val > PYNQ_AXI_IRQ_ALL)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	writel(val, priv->base + PYNQ_AXI_REG_IRQ_EN);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(irq_enable);
@@ -299,9 +299,9 @@ static ssize_t irq_trigger_store(struct device *dev,
 	if (val == 0 || val > PYNQ_AXI_IRQ_ALL)
 		return -EINVAL;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	writel(val, priv->base + PYNQ_AXI_REG_IRQ_TRIG);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_WO(irq_trigger);
@@ -329,14 +329,14 @@ static ssize_t audio_enable_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 	if (en)
 		val |= BIT(0);
 	else
 		val &= ~BIT(0);
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(audio_enable);
@@ -374,11 +374,11 @@ static ssize_t audio_freq_hz_store(struct device *dev,
 				   1U, 0xffffU);
 	}
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL) & 0x0000ffffU;
 	val |= half_div << 16;
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(audio_freq_hz);
@@ -406,14 +406,14 @@ static ssize_t mic_enable_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&priv->lock, flags);
+	raw_spin_lock_irqsave(&priv->lock, flags);
 	val = readl(priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
 	if (en)
 		val |= BIT(1);
 	else
 		val &= ~BIT(1);
 	writel(val, priv->base + PYNQ_AXI_REG_AUDIO_CTRL);
-	spin_unlock_irqrestore(&priv->lock, flags);
+	raw_spin_unlock_irqrestore(&priv->lock, flags);
 	return count;
 }
 static DEVICE_ATTR_RW(mic_enable);
@@ -455,11 +455,11 @@ static irqreturn_t pynq_axi_led_isr_hard(int irq, void *data)
 	struct pynq_axi_led_priv *priv = data;
 	u32 enabled, pending;
 
-	spin_lock(&priv->lock);
+	raw_spin_lock(&priv->lock);
 	enabled = readl(priv->base + PYNQ_AXI_REG_IRQ_EN) & PYNQ_AXI_IRQ_ALL;
 	pending = readl(priv->base + PYNQ_AXI_REG_IRQ_STAT) & enabled;
 	if (!pending) {
-		spin_unlock(&priv->lock);
+		raw_spin_unlock(&priv->lock);
 		return IRQ_NONE;
 	}
 	writel(pending, priv->base + PYNQ_AXI_REG_IRQ_STAT);
@@ -467,7 +467,7 @@ static irqreturn_t pynq_axi_led_isr_hard(int irq, void *data)
 	(void)readl(priv->base + PYNQ_AXI_REG_IRQ_STAT);
 	priv->irq_count++;
 	priv->last_irq_events = pending;
-	spin_unlock(&priv->lock);
+	raw_spin_unlock(&priv->lock);
 
 	return IRQ_WAKE_THREAD;
 }
@@ -523,7 +523,7 @@ static int pynq_axi_led_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv->dev = dev;
-	spin_lock_init(&priv->lock);
+	raw_spin_lock_init(&priv->lock);
 
 	priv->clk = devm_clk_get_enabled(dev, "s_axi_aclk");
 	if (IS_ERR(priv->clk))

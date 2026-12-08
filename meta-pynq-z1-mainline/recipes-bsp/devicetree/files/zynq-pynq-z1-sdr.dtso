@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+&fpga_full {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	firmware-name = "pynq-z1-sdr.bin";
+
+	sdr-ring@40000000 {
+		compatible = "openxc7,pynq-z1-sdr-ring-1.0";
+		reg = <0x40000000 0x1000>, <0xf8008000 0x1000>;
+		reg-names = "axi_ctrl", "afi0";
+		memory-region = <&sdr_dma_ring>;
+		syscon = <&slcr>;
+		clocks = <&clkc 15>, <&clkc 16>, <&clkc 0>;
+		clock-names = "s_axi_aclk", "sdr_clk", "armpll";
+		interrupt-parent = <&intc>;
+		interrupts = <0 30 4>;
+	};
+};

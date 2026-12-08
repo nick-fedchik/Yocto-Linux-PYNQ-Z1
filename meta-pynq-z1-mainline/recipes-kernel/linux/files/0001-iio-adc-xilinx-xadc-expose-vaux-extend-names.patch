@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mykola Fedchyk <nick@fedchik.org.ua>
+Date: Mon, 7 Dec 2026 23:58:00 +0200
+Subject: [PATCH] iio: adc: xilinx-xadc: expose vauxN names and fix
+ simultaneous-mode idle mask
+
+1. Populate chan->channel and chan->extend_name ("vpvn" / "vaux0".."vaux15")
+   for DT xlnx,channels nodes so sysfs and iiod expose in_voltage*_vauxN_raw.
+2. Fold upper VAUX bits in xadc_postdisable() for simultaneous mode so
+   unpaired upper channels (such as VAUX15 on PYNQ-Z1) are scanned.
+
+Upstream-Status: Inappropriate [BSP hardware integration fix]
+Signed-off-by: Mykola Fedchyk <nick@fedchik.org.ua>
+---
+--- a/drivers/iio/adc/xilinx-xadc-core.c
++++ b/drivers/iio/adc/xilinx-xadc-core.c
+@@ -829,6 +829,9 @@
+ 	 * mode for dual external mux configurations, continuous otherwise.
+ 	 */
+ 	seq_mode = xadc_get_seq_mode(xadc, scan_mask);
++	if (seq_mode == XADC_CONF1_SEQ_SIMULTANEOUS)
++		scan_mask = (scan_mask & 0xffffUL) |
++			    (((scan_mask >> 8) | scan_mask) & 0xff0000UL);
+ 
+ 	/* Enable all channels and calibration */
+ 	ret = xadc_write_adc_reg(xadc, XADC_REG_SEQ(0), scan_mask & 0xffff);
+@@ -1274,11 +1277,21 @@
+ 			chan->scan_type.sign = 's';
+ 
+ 		if (reg == 0) {
++			chan->channel = 8;
+ 			chan->scan_index = 11;
+ 			chan->address = XADC_REG_VPVN;
++			chan->extend_name = "vpvn";
+ 		} else {
++			chan->channel = 8 + reg;
+ 			chan->scan_index = 15 + reg;
+ 			chan->address = XADC_REG_VAUX(reg - 1);
++			chan->extend_name = devm_kasprintf(dev, GFP_KERNEL,
++							   "vaux%u", reg - 1);
++			if (!chan->extend_name) {
++				fwnode_handle_put(child);
++				fwnode_handle_put(chan_node);
++				return -ENOMEM;
++			}
+ 		}
+ 		num_channels++;
+ 		chan++;
